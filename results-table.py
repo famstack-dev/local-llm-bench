@@ -11,8 +11,16 @@ Run this to update the results table:
 
 Paste the output into README.md or pipe it:
   python3 results-table.py > RESULTS.md
+
+Print the README's bar chart of one model instead of the tables:
+  python3 results-table.py --chart <model> [--scenario <name>]
+
+A result with a turn above MAX_PLAUSIBLE_GEN_TPS is left out of the tables and
+the charts, with a warning on stderr. No Apple Silicon machine reaches that
+speed; it means the token count or the timer of that run broke.
 """
 
+import argparse
 import json
 import os
 import sys
@@ -23,14 +31,53 @@ RESULTS_DIR = os.path.join(SCRIPT_DIR, "results")
 # Scenarios in display order
 SCENARIOS = ["ops-agent", "doc-summary", "prefill-test", "creative-writing"]
 
+DEFAULT_CHART_SCENARIO = "ops-agent"
+BAR_WIDTH = 36
+BAR_CHAR = "\u2588"
+MAX_PLAUSIBLE_GEN_TPS = 1000
+
+BACKEND_NAMES = {
+    "lmstudio": "LM Studio",
+    "ollama": "Ollama",
+    "omlx": "oMLX",
+    "rapid-mlx": "Rapid-MLX",
+    "mlx-openai-server": "mlx-openai",
+    "llama-server": "llama.cpp",
+}
+
+
+def backend_label(meta):
+    """Chart label of a result's backend and format, e.g. "LM Studio MLX"."""
+    backend = meta.get("backend", "?")
+    # lmstudio-mlx, lmstudio-gguf: the format comes from model_info instead.
+    base = backend.split("-")[0] if backend.startswith("lmstudio") else backend
+    name = BACKEND_NAMES.get(base, BACKEND_NAMES.get(backend, backend))
+    fmt = (meta.get("model_info") or {}).get("format")
+    return f"{name} {fmt.upper()}" if fmt else name
+
+
+def chip_label(system):
+    """Chart label of the machine, e.g. "M3 Max 40GPU"; no GPU part if unknown."""
+    chip = str(system.get("chip", "Unknown"))
+    if chip.startswith("Apple "):
+        chip = chip[len("Apple "):]
+    gpu = system.get("gpu_cores")
+    return f"{chip} {gpu}GPU" if gpu else chip
+
 
 def scan_results():
     """
     Scan the results directory and collect metadata.
 
-    Returns a dict: {model: {chip_backend: {scenario: summary_dict}}}
+    Returns (data, entries). data is {model: {chip_backend: {scenario: summary}}}
+    for the tables; two files of one chip and backend share a key there, so the
+    later one wins. entries is the flat list of (model, scenario, summary) with
+    one item per file, which the charts use. A summary carries what a chart
+    line needs: "chip", "backend", "path". A result file with an implausible
+    turn is skipped, with a warning on stderr.
     """
     data = {}
+    entries = []
 
     for model_dir in sorted(os.listdir(RESULTS_DIR)):
         model_path = os.path.join(RESULTS_DIR, model_dir)
@@ -70,6 +117,16 @@ def scan_results():
                 backend = meta.get("backend", "?")
                 hw_key = f"{chip} ({mem}GB, {gpu} GPU) / {backend}"
 
+                fastest = max(r["gen_tps"] for r in valid)
+                if fastest > MAX_PLAUSIBLE_GEN_TPS:
+                    print(
+                        f"warning: left out {filepath}: a turn runs at {fastest} "
+                        f"gen tok/s, above {MAX_PLAUSIBLE_GEN_TPS}; the token count "
+                        "or the timer broke",
+                        file=sys.stderr,
+                    )
+                    continue
+
                 # Calculate summary stats
                 total_time = sum(r["total"] for r in valid)
                 total_output = sum(r["output_tokens"] for r in valid)
@@ -80,11 +137,15 @@ def scan_results():
                     "avg_gen_tps": round(avg_gen_tps, 1),
                     "avg_eff_tps": round(avg_eff_tps, 1),
                     "total_time": round(total_time, 1),
+                    "chip": chip_label(system),
+                    "backend": backend_label(meta),
+                    "path": filepath,
                 }
 
                 data.setdefault(model_dir, {}).setdefault(hw_key, {})[scenario_dir] = summary
+                entries.append((model_dir, scenario_dir, summary))
 
-    return data
+    return data, entries
 
 
 def format_cell(summary):
@@ -92,6 +153,41 @@ def format_cell(summary):
     if summary is None:
         return " "
     return f"**{summary['avg_eff_tps']}** ({summary['avg_gen_tps']})"
+
+
+def generate_chart(entries, model, scenario):
+    """
+    Return the README's bar chart of one model and scenario as text.
+
+    Raises KeyError with a message that lists the known names when the model
+    or the scenario has no results.
+    """
+    models = sorted({m for m, _, _ in entries})
+    if model not in models:
+        raise KeyError(f"unknown model '{model}'. Known models: {', '.join(models)}")
+    rows = [summary for m, s, summary in entries if m == model and s == scenario]
+    if not rows:
+        found = {s for m, s, _ in entries if m == model}
+        known = [s for s in SCENARIOS if s in found] + sorted(found - set(SCENARIOS))
+        raise KeyError(
+            f"unknown scenario '{scenario}' for model '{model}'. "
+            f"Known scenarios: {', '.join(known)}"
+        )
+
+    rows.sort(key=lambda r: r["avg_eff_tps"], reverse=True)
+    top = rows[0]["avg_eff_tps"]
+    chip_width = max(len(r["chip"]) for r in rows)
+    label_width = max(len(r["backend"]) for r in rows)
+
+    lines = [f"{scenario} effective tok/s \u2014 higher is better", ""]
+    for r in rows:
+        value = r["avg_eff_tps"]
+        blocks = max(1, round(value / top * BAR_WIDTH)) if value > 0 and top > 0 else 0
+        lines.append(
+            f"{r['chip'].ljust(chip_width)} \u2502 {r['backend'].ljust(label_width)}  "
+            f"{BAR_CHAR * blocks} {value:.1f}"
+        )
+    return "\n".join(lines)
 
 
 def generate_table(data):
@@ -193,9 +289,29 @@ def generate_table(data):
     return "\n".join(lines)
 
 
-if __name__ == "__main__":
-    data = scan_results()
+def main():
+    parser = argparse.ArgumentParser(description="Results overview of all benchmark runs.")
+    parser.add_argument("--chart", metavar="MODEL", help="print the bar chart of one model")
+    parser.add_argument(
+        "--scenario", default=DEFAULT_CHART_SCENARIO,
+        help=f"scenario of the chart (default: {DEFAULT_CHART_SCENARIO})",
+    )
+    args = parser.parse_args()
+
+    data, entries = scan_results()
     if not data:
         print("No results found in results/ directory.", file=sys.stderr)
         sys.exit(1)
-    print(generate_table(data))
+
+    if args.chart:
+        try:
+            print(generate_chart(entries, args.chart, args.scenario))
+        except KeyError as err:
+            print(err.args[0], file=sys.stderr)
+            sys.exit(1)
+    else:
+        print(generate_table(data))
+
+
+if __name__ == "__main__":
+    main()

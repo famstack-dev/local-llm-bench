@@ -44,6 +44,8 @@ Results auto-save to `results/<model>/<scenario>/<chip>_<backend>.json`.
 
 Effective tok/s for the ops-agent scenario (8-turn agent conversation). Expand "Full results table" for all scenarios. Higher is better.
 
+Print the chart of a model from the result files with `python3 results-table.py --chart <model>` (add `--scenario <name>` for another scenario).
+
 ### Qwen3.5-35B-A3B (thinking disabled)
 
 ```
