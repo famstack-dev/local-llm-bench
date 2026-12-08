@@ -314,12 +314,14 @@ python3 bench.py --model llama3.1:8b --model-label llama-3.1-8b-instruct
 # 3. Commit and PR
 git checkout -b results/my-hardware
 git add results/
-git commit -m "results: my hardware"
+git commit -m "feat(results): add <hardware> results"
 git push -u origin HEAD
-gh pr create --title "results: my hardware" --body "Benchmark results"
+gh pr create --title "feat(results): add <hardware> results" --body "Benchmark results"
 ```
 
 Use `--model-label` to ensure results land in the correct directory (see copy-paste commands above). Filenames encode your hardware specs, so there are no merge conflicts between contributors.
+
+The commit title standard is in [`.claude/skills/commit-messages/`](.claude/skills/commit-messages/SKILL.md); check a title with `uv run .claude/skills/commit-messages/commit_messages.py title "feat(results): add <hardware> results"`.
 
 ## Tuning
 
