@@ -1,0 +1,44 @@
+#!/bin/sh
+# Checks the whole codebase: byte-compiles every file, runs ruff, rejects lines
+# over 120 characters and runs the size limits (scripts/fitness.py).
+# Exits non-zero when any check fails. Uses ruff from PATH, else uvx ruff.
+cd "$(dirname "$0")/.." || exit 1
+
+FILES="bench.py compare.py results-table.py lib scripts tests"
+status=0
+
+echo "compileall"
+python3 -m compileall -q $FILES || status=1
+
+echo "ruff"
+if command -v ruff >/dev/null 2>&1; then
+    ruff check $FILES || status=1
+elif command -v uvx >/dev/null 2>&1; then
+    uvx ruff check $FILES || status=1
+else
+    echo "lint: neither ruff nor uvx found" >&2
+    status=1
+fi
+
+echo "line length"
+long=$(python3 - $FILES <<'PY'
+import pathlib
+import sys
+
+for arg in sys.argv[1:]:
+    path = pathlib.Path(arg)
+    for file in [path] if path.is_file() else sorted(path.rglob("*.py")):
+        for number, line in enumerate(file.read_text(encoding="utf-8").splitlines(), 1):
+            if len(line) > 120:
+                print(f"{file}:{number}: {len(line)} characters")
+PY
+)
+if [ -n "$long" ]; then
+    echo "$long" >&2
+    status=1
+fi
+
+echo "fitness"
+python3 scripts/fitness.py || status=1
+
+exit $status

@@ -2,8 +2,8 @@
 Scenario files: loading, discovery and context-size estimation.
 
 A scenario is a JSON file with a system prompt and a list of turns (see
-scenarios/). Paths are resolved against the repository root. The scenarios load the same
-way from any start directory.
+scenarios/). REPO_ROOT locates the scenarios folder, for the list of available
+scenarios and for the fallback image directory used by lib/runner.py.
 Context size is estimated as characters / 4, which is rough but consistent
 across runs.
 """

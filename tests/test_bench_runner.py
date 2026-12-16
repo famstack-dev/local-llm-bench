@@ -315,3 +315,22 @@ class HelperModuleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StockFlagsTests(unittest.TestCase):
+    def test_stock_clears_set_flags_and_restarts_once(self):
+        args = SimpleNamespace(stock=True, flash_attention=False, kv_cache=None)
+        with quiet(), mock.patch.object(tuning, "_get_ollama_env", return_value="1"), \
+                mock.patch.object(tuning.subprocess, "run") as run, \
+                mock.patch.object(tuning.time, "sleep"):
+            tuning.apply_ollama_flags(args)
+        commands = [call.args[0][:2] for call in run.call_args_list]
+        self.assertEqual(commands.count(["brew", "services"]), 1)
+        self.assertIn(["launchctl", "unsetenv"], commands)
+
+    def test_stock_with_nothing_set_does_not_restart(self):
+        args = SimpleNamespace(stock=True, flash_attention=False, kv_cache=None)
+        with quiet(), mock.patch.object(tuning, "_get_ollama_env", return_value=None), \
+                mock.patch.object(tuning.subprocess, "run") as run:
+            tuning.apply_ollama_flags(args)
+        run.assert_not_called()

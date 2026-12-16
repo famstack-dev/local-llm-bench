@@ -10,7 +10,12 @@ import os
 import subprocess
 import time
 
-from lib.output import _get_ollama_env, get_system_info, make_chip_slug, make_config_suffix
+from lib.output import (
+    _get_ollama_env,
+    get_system_info,
+    make_chip_slug,
+    make_config_suffix,
+)
 
 FLAG_ENV_KEYS = ("OLLAMA_FLASH_ATTENTION", "OLLAMA_KV_CACHE_TYPE")
 
