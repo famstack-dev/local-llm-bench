@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the offline unit tests with the standard library only.
+cd "$(dirname "$0")/.." || exit 1
+exec python3 -m unittest discover -s tests -v

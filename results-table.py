@@ -65,6 +65,107 @@ def chip_label(system):
     return f"{chip} {gpu}GPU" if gpu else chip
 
 
+WANTED_HARDWARE = [
+    "Apple M1 (8GB, 7 GPU)",
+    "Apple M1 (16GB, 8 GPU)",
+    "Apple M1 Pro (16GB, 14 GPU)",
+    "Apple M1 Pro (32GB, 16 GPU)",
+    "Apple M1 Max (32GB, 24 GPU)",
+    "Apple M1 Max (64GB, 32 GPU)",
+    "Apple M2 (8GB, 8 GPU)",
+    "Apple M2 (16GB, 10 GPU)",
+    "Apple M2 Pro (16GB, 19 GPU)",
+    "Apple M2 Pro (32GB, 19 GPU)",
+    "Apple M2 Max (32GB, 30 GPU)",
+    "Apple M2 Max (64GB, 38 GPU)",
+    "Apple M2 Ultra (64GB, 60 GPU)",
+    "Apple M2 Ultra (192GB, 76 GPU)",
+    "Apple M3 (8GB, 8 GPU)",
+    "Apple M3 (16GB, 10 GPU)",
+    "Apple M3 Pro (18GB, 14 GPU)",
+    "Apple M3 Pro (36GB, 18 GPU)",
+    "Apple M3 Max (36GB, 30 GPU)",
+    "Apple M3 Max (48GB, 40 GPU)",
+    "Apple M4 (16GB, 10 GPU)",
+    "Apple M4 (32GB, 10 GPU)",
+    "Apple M4 Pro (24GB, 20 GPU)",
+    "Apple M4 Pro (48GB, 20 GPU)",
+    "Apple M4 Max (36GB, 40 GPU)",
+    "Apple M4 Max (64GB, 40 GPU)",
+    "Apple M4 Max (128GB, 40 GPU)",
+]
+
+
+def _subdirs(path):
+    """Sorted (name, path) pairs of the directories inside path."""
+    entries = [(name, os.path.join(path, name)) for name in sorted(os.listdir(path))]
+    return [(name, full) for name, full in entries if os.path.isdir(full)]
+
+
+def _load_envelope(filepath):
+    """Load a result file. Returns None for unreadable files and files without a meta block."""
+    try:
+        with open(filepath) as f:
+            envelope = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return None
+    if not isinstance(envelope, dict) or "meta" not in envelope:
+        return None
+    return envelope
+
+
+def _hardware_key(meta):
+    """Label of the machine and backend that produced a result, e.g. 'Apple M1 Max (64GB, 24 GPU) / ollama'."""
+    system = meta.get("system", {})
+    chip = system.get("chip", "Unknown")
+    mem = system.get("memory_gb", "?")
+    gpu = system.get("gpu_cores", "?")
+    return f"{chip} ({mem}GB, {gpu} GPU) / {meta.get('backend', '?')}"
+
+
+def _summarize(valid):
+    """Summary stats of the valid turns of one result file."""
+    total_time = sum(r["total"] for r in valid)
+    total_output = sum(r["output_tokens"] for r in valid)
+    avg_gen_tps = sum(r["gen_tps"] for r in valid) / len(valid)
+    avg_eff_tps = total_output / total_time if total_time > 0 else 0
+    return {
+        "avg_gen_tps": round(avg_gen_tps, 1),
+        "avg_eff_tps": round(avg_eff_tps, 1),
+        "total_time": round(total_time, 1),
+    }
+
+
+def _file_summary(filepath):
+    """
+    Summary of one result file as (hardware key, summary), or None to skip it.
+
+    Unreadable files, files without a meta block and files without a valid turn
+    are skipped silently. A file with an implausible turn is skipped with a
+    warning on stderr, because its token count or timer broke.
+    """
+    envelope = _load_envelope(filepath)
+    if envelope is None:
+        return None
+    meta = envelope["meta"]
+    valid = [r for r in envelope.get("results", []) if "error" not in r]
+    if not valid:
+        return None
+    fastest = max(r["gen_tps"] for r in valid)
+    if fastest > MAX_PLAUSIBLE_GEN_TPS:
+        print(
+            f"warning: left out {filepath}: a turn runs at {fastest} "
+            f"gen tok/s, above {MAX_PLAUSIBLE_GEN_TPS}; the token count "
+            "or the timer broke",
+            file=sys.stderr,
+        )
+        return None
+    system = meta.get("system", {})
+    summary = _summarize(valid)
+    summary.update({"chip": chip_label(system), "backend": backend_label(meta), "path": filepath})
+    return _hardware_key(meta), summary
+
+
 def scan_results():
     """
     Scan the results directory and collect metadata.
@@ -78,73 +179,17 @@ def scan_results():
     """
     data = {}
     entries = []
-
-    for model_dir in sorted(os.listdir(RESULTS_DIR)):
-        model_path = os.path.join(RESULTS_DIR, model_dir)
-        if not os.path.isdir(model_path):
-            continue
-
-        for scenario_dir in sorted(os.listdir(model_path)):
-            scenario_path = os.path.join(model_path, scenario_dir)
-            if not os.path.isdir(scenario_path):
-                continue
-
+    for model_dir, model_path in _subdirs(RESULTS_DIR):
+        for scenario_dir, scenario_path in _subdirs(model_path):
             for filename in sorted(os.listdir(scenario_path)):
                 if not filename.endswith(".json"):
                     continue
-
-                filepath = os.path.join(scenario_path, filename)
-                try:
-                    with open(filepath) as f:
-                        envelope = json.load(f)
-                except (json.JSONDecodeError, IOError):
+                found = _file_summary(os.path.join(scenario_path, filename))
+                if found is None:
                     continue
-
-                if not isinstance(envelope, dict) or "meta" not in envelope:
-                    continue
-
-                meta = envelope["meta"]
-                results = envelope.get("results", [])
-                valid = [r for r in results if "error" not in r]
-                if not valid:
-                    continue
-
-                # Build hardware key
-                system = meta.get("system", {})
-                chip = system.get("chip", "Unknown")
-                mem = system.get("memory_gb", "?")
-                gpu = system.get("gpu_cores", "?")
-                backend = meta.get("backend", "?")
-                hw_key = f"{chip} ({mem}GB, {gpu} GPU) / {backend}"
-
-                fastest = max(r["gen_tps"] for r in valid)
-                if fastest > MAX_PLAUSIBLE_GEN_TPS:
-                    print(
-                        f"warning: left out {filepath}: a turn runs at {fastest} "
-                        f"gen tok/s, above {MAX_PLAUSIBLE_GEN_TPS}; the token count "
-                        "or the timer broke",
-                        file=sys.stderr,
-                    )
-                    continue
-
-                # Calculate summary stats
-                total_time = sum(r["total"] for r in valid)
-                total_output = sum(r["output_tokens"] for r in valid)
-                avg_gen_tps = sum(r["gen_tps"] for r in valid) / len(valid)
-                avg_eff_tps = total_output / total_time if total_time > 0 else 0
-
-                summary = {
-                    "avg_gen_tps": round(avg_gen_tps, 1),
-                    "avg_eff_tps": round(avg_eff_tps, 1),
-                    "total_time": round(total_time, 1),
-                    "chip": chip_label(system),
-                    "backend": backend_label(meta),
-                    "path": filepath,
-                }
-
+                hw_key, summary = found
                 data.setdefault(model_dir, {}).setdefault(hw_key, {})[scenario_dir] = summary
                 entries.append((model_dir, scenario_dir, summary))
-
     return data, entries
 
 
@@ -153,6 +198,39 @@ def format_cell(summary):
     if summary is None:
         return " "
     return f"**{summary['avg_eff_tps']}** ({summary['avg_gen_tps']})"
+
+
+def _model_section(model, hardware_data):
+    """The table of one model: one row per hardware, one column per scenario that has data."""
+    lines = [f"### {model}", ""]
+    active_scenarios = [s for s in SCENARIOS if any(s in hw for hw in hardware_data.values())]
+    if not active_scenarios:
+        return lines  # A model without data in a known scenario keeps its heading only
+
+    lines.append("| Hardware | " + " | ".join(active_scenarios) + " |")
+    lines.append("|---|" + "|".join(["---:" for _ in active_scenarios]) + "|")
+    for hw_key in sorted(hardware_data.keys()):
+        cells = [format_cell(hardware_data[hw_key].get(s)) for s in active_scenarios]
+        lines.append(f"| {hw_key} | " + " | ".join(cells) + " |")
+    lines.append("")
+    return lines
+
+
+def _gap_section(data):
+    """The 'Hardware we need' table: which chips have data and which still need it."""
+    lines = [
+        "### Hardware we need",
+        "",
+        "Run the benchmark and open a PR. Five minutes, zero dependencies.",
+        "",
+        "| Hardware | Status |",
+        "|---|---|",
+    ]
+    all_chips = {hw_key.split(" / ")[0] for hardware_data in data.values() for hw_key in hardware_data}
+    for hw in WANTED_HARDWARE:
+        found = any(hw.split(" (")[0] in chip for chip in all_chips)
+        lines.append(f"| {hw} | Partial data |" if found else f"| {hw} | **Needs data** |")
+    return lines
 
 
 def generate_chart(entries, model, scenario):
@@ -192,100 +270,18 @@ def generate_chart(entries, model, scenario):
 
 def generate_table(data):
     """Generate the full markdown output."""
-    lines = []
-
-    lines.append("## Results Overview")
-    lines.append("")
-    lines.append("Numbers show **effective tok/s** (generation tok/s in parentheses).")
-    lines.append("Effective = what you actually experience. Generation = what the UI reports.")
-    lines.append("Higher is better. Blank cells need your data.")
-    lines.append("")
-
-    for model, hardware_data in sorted(data.items()):
-        lines.append(f"### {model}")
-        lines.append("")
-
-        # Collect all scenarios that have data for this model
-        active_scenarios = []
-        for s in SCENARIOS:
-            if any(s in hw_scenarios for hw_scenarios in hardware_data.values()):
-                active_scenarios.append(s)
-
-        if not active_scenarios:
-            continue
-
-        # Table header
-        header = "| Hardware | " + " | ".join(active_scenarios) + " |"
-        separator = "|---|" + "|".join(["---:" for _ in active_scenarios]) + "|"
-        lines.append(header)
-        lines.append(separator)
-
-        # Table rows
-        for hw_key in sorted(hardware_data.keys()):
-            hw_scenarios = hardware_data[hw_key]
-            cells = [format_cell(hw_scenarios.get(s)) for s in active_scenarios]
-            lines.append(f"| {hw_key} | " + " | ".join(cells) + " |")
-
-        lines.append("")
-
-    # Gap analysis
-    lines.append("### Hardware we need")
-    lines.append("")
-    lines.append("Run the benchmark and open a PR. Five minutes, zero dependencies.")
-    lines.append("")
-    lines.append("| Hardware | Status |")
-    lines.append("|---|---|")
-
-    # Check what chips we have
-    all_chips = set()
-    for hardware_data in data.values():
-        for hw_key in hardware_data:
-            chip_part = hw_key.split(" / ")[0]
-            all_chips.add(chip_part)
-
-    wanted = [
-        "Apple M1 (8GB, 7 GPU)",
-        "Apple M1 (16GB, 8 GPU)",
-        "Apple M1 Pro (16GB, 14 GPU)",
-        "Apple M1 Pro (32GB, 16 GPU)",
-        "Apple M1 Max (32GB, 24 GPU)",
-        "Apple M1 Max (64GB, 32 GPU)",
-        "Apple M2 (8GB, 8 GPU)",
-        "Apple M2 (16GB, 10 GPU)",
-        "Apple M2 Pro (16GB, 19 GPU)",
-        "Apple M2 Pro (32GB, 19 GPU)",
-        "Apple M2 Max (32GB, 30 GPU)",
-        "Apple M2 Max (64GB, 38 GPU)",
-        "Apple M2 Ultra (64GB, 60 GPU)",
-        "Apple M2 Ultra (192GB, 76 GPU)",
-        "Apple M3 (8GB, 8 GPU)",
-        "Apple M3 (16GB, 10 GPU)",
-        "Apple M3 Pro (18GB, 14 GPU)",
-        "Apple M3 Pro (36GB, 18 GPU)",
-        "Apple M3 Max (36GB, 30 GPU)",
-        "Apple M3 Max (48GB, 40 GPU)",
-        "Apple M4 (16GB, 10 GPU)",
-        "Apple M4 (32GB, 10 GPU)",
-        "Apple M4 Pro (24GB, 20 GPU)",
-        "Apple M4 Pro (48GB, 20 GPU)",
-        "Apple M4 Max (36GB, 40 GPU)",
-        "Apple M4 Max (64GB, 40 GPU)",
-        "Apple M4 Max (128GB, 40 GPU)",
+    lines = [
+        "## Results Overview",
+        "",
+        "Numbers show **effective tok/s** (generation tok/s in parentheses).",
+        "Effective = what you actually experience. Generation = what the UI reports.",
+        "Higher is better. Blank cells need your data.",
+        "",
     ]
-
-    for hw in wanted:
-        found = any(hw.split(" (")[0] in chip for chip in all_chips)
-        if found:
-            lines.append(f"| {hw} | Partial data |")
-        else:
-            lines.append(f"| {hw} | **Needs data** |")
-
-    lines.append("")
-    lines.append("```bash")
-    lines.append("python3 bench.py --model llama3.1:8b")
-    lines.append("```")
-    lines.append("")
-
+    for model, hardware_data in sorted(data.items()):
+        lines.extend(_model_section(model, hardware_data))
+    lines.extend(_gap_section(data))
+    lines.extend(["", "```bash", "python3 bench.py --model llama3.1:8b", "```", ""])
     return "\n".join(lines)
 
 

@@ -1,0 +1,14 @@
+# Lint settings for the benchmark scripts. The project has no runtime
+# dependencies and is not a package: this file only configures ruff.
+# Run all checks with ./scripts/lint.
+
+[tool.ruff]
+line-length = 120
+target-version = "py38"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM", "BLE", "EXE", "S110"]
+
+[tool.ruff.lint.per-file-ignores]
+# The tests put the repository root on sys.path before they import the scripts.
+"tests/*" = ["E402"]

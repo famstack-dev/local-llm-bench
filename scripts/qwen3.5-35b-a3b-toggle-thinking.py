@@ -4,9 +4,10 @@ Toggle thinking mode for Qwen3.5-35B-A3B in LM Studio or oMLX.
 
 Qwen3.5-35B-A3B defaults to thinking enabled, adding delay before every
 response. The /no_think soft switch worked for Qwen3 but appears to have been
-removed in Qwen3.5 — it has no effect via OpenAI-compatible endpoints. The only reliable method is patching the
-chat template to inject a pre-closed <think></think> block, which tricks
-the model into skipping reasoning and producing visible output immediately.
+removed in Qwen3.5: it has no effect via OpenAI-compatible endpoints. The only
+reliable method is patching the chat template to inject a pre-closed
+<think></think> block. The block tricks the model into skipping reasoning and
+producing visible output immediately.
 
 Usage:
   python3 scripts/qwen3.5-35b-a3b-toggle-thinking.py status               # Show current state
@@ -21,8 +22,8 @@ After toggling, reload the model in LM Studio / oMLX for the change to take effe
 import json
 import os
 import sys
-import urllib.request
 import urllib.error
+import urllib.request
 from pathlib import Path
 
 # Model name as it appears in the model directory
@@ -137,29 +138,32 @@ def verify(template):
     print(f"\nResponse: {preview}")
 
 
+def _split_models_dir(args):
+    """Return (custom_dir, remaining args) after removing a --models-dir option."""
+    if "--models-dir" not in args:
+        return None, args
+    idx = args.index("--models-dir")
+    if idx + 1 >= len(args):
+        print("Error: --models-dir requires a path argument", file=sys.stderr)
+        sys.exit(1)
+    return args[idx + 1], args[:idx] + args[idx + 2:]
+
+
+def _exit_template_missing(custom_dir):
+    """Report where the template was searched for and exit."""
+    dirs = [Path(custom_dir)] if custom_dir else MODEL_DIRS
+    searched = "\n  ".join(str(d / MODEL) for d in dirs)
+    print(f"Error: chat_template.jinja not found. Searched:\n  {searched}", file=sys.stderr)
+    sys.exit(1)
+
+
 def main():
-    args = sys.argv[1:]
-    custom_dir = None
-
-    # Parse --models-dir
-    if "--models-dir" in args:
-        idx = args.index("--models-dir")
-        if idx + 1 >= len(args):
-            print("Error: --models-dir requires a path argument", file=sys.stderr)
-            sys.exit(1)
-        custom_dir = args[idx + 1]
-        args = args[:idx] + args[idx + 2:]
-
+    custom_dir, args = _split_models_dir(sys.argv[1:])
     action = args[0] if args else "status"
 
     template = find_template(custom_dir)
     if not template:
-        if custom_dir:
-            searched = str(Path(custom_dir) / MODEL)
-        else:
-            searched = "\n  ".join(str(d / MODEL) for d in MODEL_DIRS)
-        print(f"Error: chat_template.jinja not found. Searched:\n  {searched}", file=sys.stderr)
-        sys.exit(1)
+        _exit_template_missing(custom_dir)
 
     print(f"Template: {template}")
 
