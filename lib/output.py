@@ -38,149 +38,9 @@ RESULT FORMAT:
 
 import json
 import os
-import platform
-import subprocess
 import time
 
-
-def _sysctl(key):
-    """Read a single sysctl value. Returns None on failure."""
-    try:
-        return subprocess.check_output(
-            ["sysctl", "-n", key], stderr=subprocess.DEVNULL,
-        ).decode().strip()
-    except (subprocess.SubprocessError, FileNotFoundError):
-        return None
-
-
-def _get_ollama_env(key):
-    """Read an Ollama env var. Checks os.environ first, then launchctl.
-
-    Users set these via 'launchctl setenv' which Ollama picks up on restart,
-    but the bench.py process only inherits them if they were also exported
-    in the shell. Checking launchctl covers both cases.
-    """
-    val = os.environ.get(key)
-    if val:
-        return val
-    try:
-        result = subprocess.check_output(
-            ["launchctl", "getenv", key], stderr=subprocess.DEVNULL,
-        ).decode().strip()
-        return result if result else None
-    except (subprocess.SubprocessError, FileNotFoundError):
-        return None
-
-
-def get_system_info():
-    """
-    Collect hardware and OS specs for the current machine.
-
-    Designed for the community comparison use case — result files should be
-    self-documenting and shareable without revealing personal information.
-
-    WHAT WE COLLECT (and why):
-      - chip: "Apple M1 Max" — the primary hardware identifier
-      - gpu_cores: 24 — differentiates M1 Pro 14-core vs 16-core, etc.
-                   This is the #1 factor for Metal inference performance.
-      - cpu_cores: 10 — total CPU cores (affects prefill on some engines)
-      - cpu_cores_performance: 8 — P-cores (fast cores)
-      - cpu_cores_efficiency: 2 — E-cores (background cores)
-      - memory_gb: 64 — unified memory size (determines max model size)
-      - gpu_wired_limit_mb: 8192 — GPU wired memory limit (if changed from default)
-      - os_version: "26.2" — macOS version
-      - arch: "arm64" — architecture
-      - ollama.flash_attention: "1" — if OLLAMA_FLASH_ATTENTION is set
-      - ollama.kv_cache_type: "q4_0" — if OLLAMA_KV_CACHE_TYPE is set
-
-    WHAT WE DON'T COLLECT:
-      - hostname — identifies the user
-      - base_url — useless for comparison, could leak custom URLs
-      - username, IP, serial number — obvious privacy concerns
-
-    On macOS, we use sysctl (instant) for most values and system_profiler
-    (~300ms) for GPU core count which sysctl doesn't expose.
-    """
-    info = {
-        "os": platform.system(),
-        "os_version": platform.mac_ver()[0] or platform.release(),
-        "arch": platform.machine(),
-    }
-
-    if platform.system() == "Darwin":
-        # Chip name (e.g. "Apple M1 Max")
-        chip = _sysctl("machdep.cpu.brand_string")
-        if chip:
-            info["chip"] = chip
-
-        # Total memory in bytes → GB
-        mem = _sysctl("hw.memsize")
-        if mem:
-            try:
-                info["memory_gb"] = int(mem) // (1024 ** 3)
-            except ValueError:
-                pass
-
-        # CPU core counts — total, P-cores (fast), E-cores (efficiency)
-        ncpu = _sysctl("hw.ncpu")
-        if ncpu:
-            try:
-                info["cpu_cores"] = int(ncpu)
-            except ValueError:
-                pass
-
-        p_cores = _sysctl("hw.perflevel0.logicalcpu")
-        if p_cores:
-            try:
-                info["cpu_cores_performance"] = int(p_cores)
-            except ValueError:
-                pass
-
-        e_cores = _sysctl("hw.perflevel1.logicalcpu")
-        if e_cores:
-            try:
-                info["cpu_cores_efficiency"] = int(e_cores)
-            except ValueError:
-                pass
-
-        # GPU core count — the #1 differentiator for Metal inference.
-        # sysctl doesn't expose this, so we use system_profiler (~300ms).
-        try:
-            sp_output = subprocess.check_output(
-                ["system_profiler", "SPDisplaysDataType"],
-                stderr=subprocess.DEVNULL,
-            ).decode()
-            for line in sp_output.splitlines():
-                if "Total Number of Cores" in line:
-                    gpu_cores = int(line.split(":")[-1].strip())
-                    info["gpu_cores"] = gpu_cores
-                    break
-        except (subprocess.SubprocessError, FileNotFoundError, ValueError):
-            pass
-
-        # GPU wired memory limit — affects whether large models hit swap.
-        # Default is typically ~75% of physical memory. Users can raise it
-        # with: sudo sysctl iogpu.wired_limit_mb=8192
-        wired_limit = _sysctl("iogpu.wired_limit_mb")
-        if wired_limit:
-            try:
-                info["gpu_wired_limit_mb"] = int(wired_limit)
-            except ValueError:
-                pass
-
-    # Ollama environment settings that affect inference performance.
-    # These are set via: launchctl setenv OLLAMA_FLASH_ATTENTION 1
-    ollama_settings = {}
-    fa = _get_ollama_env("OLLAMA_FLASH_ATTENTION")
-    if fa:
-        ollama_settings["flash_attention"] = fa
-    kv = _get_ollama_env("OLLAMA_KV_CACHE_TYPE")
-    if kv:
-        ollama_settings["kv_cache_type"] = kv
-    if ollama_settings:
-        info["ollama"] = ollama_settings
-
-    return info
+from lib.sysinfo import _get_ollama_env, get_system_info
 
 
 def make_chip_slug(system_info=None):
@@ -287,6 +147,78 @@ def make_result_path(script_dir, model, scenario_name, backend, system_info=None
     return os.path.join(script_dir, "results", model_slug, scenario_name, filename)
 
 
+def _markdown_header(meta, system_info):
+    """Heading and the model, backend, scenario and tuning lines of the Markdown summary."""
+    chip = system_info.get("chip", "Unknown")
+    mem = system_info.get("memory_gb", "?")
+    gpu = system_info.get("gpu_cores", "?")
+    model_info = meta.get("model_info", {})
+    quant = model_info.get("quantization", "")
+    param_size = model_info.get("parameter_size", "")
+
+    model_desc = model_info.get("name", "unknown")
+    if param_size:
+        model_desc += f" ({param_size}"
+        if quant:
+            model_desc += f", {quant}"
+        model_desc += ")"
+    lines = [
+        f"# {chip} / {mem}GB / {gpu} GPU cores",
+        "",
+        f"**Model:** {model_desc}  ",
+        f"**Backend:** {meta.get('backend', 'unknown')}  ",
+        f"**Scenario:** {meta.get('scenario', 'unknown')} ({meta.get('mode', 'conversation')})  ",
+    ]
+
+    ollama_info = system_info.get("ollama", {})
+    flags = []
+    if ollama_info.get("flash_attention"):
+        flags.append("flash_attention=1")
+    if ollama_info.get("kv_cache_type"):
+        flags.append(f"kv_cache={ollama_info['kv_cache_type']}")
+    if flags:
+        lines.append(f"**Ollama config:** {', '.join(flags)}  ")
+
+    wired = system_info.get("gpu_wired_limit_mb")
+    if wired and wired > 0:
+        lines.append(f"**GPU wired limit:** {wired} MB  ")
+    return lines + [""]
+
+
+def _markdown_table(valid):
+    """The turn-by-turn table of the Markdown summary."""
+    lines = [
+        "| Turn | Context | Prefill | Gen | Gen tok/s | Effective tok/s | Total | Output |",
+        "|-----:|--------:|--------:|----:|----------:|----------------:|------:|-------:|",
+    ]
+    for r in valid:
+        ctx = f"{r.get('ctx_tokens_est', 0):,}"
+        effective = r['output_tokens'] / r['total'] if r['total'] > 0 else 0
+        lines.append(
+            f"| {r['turn']} | {ctx} | {r['ttft']:.2f}s | {r['gen_time']:.2f}s "
+            f"| {r['gen_tps']:.1f} | **{effective:.1f}** | {r['total']:.2f}s | {r['output_tokens']} |"
+        )
+    return lines
+
+
+def _markdown_totals(valid):
+    """The aggregate lines that close the Markdown summary."""
+    total_ttft = sum(r["ttft"] for r in valid)
+    total_gen = sum(r["gen_time"] for r in valid)
+    total_time = sum(r["total"] for r in valid)
+    total_output = sum(r["output_tokens"] for r in valid)
+    avg_tps = sum(r["gen_tps"] for r in valid) / len(valid)
+    avg_effective = total_output / total_time if total_time > 0 else 0
+    return [
+        "",
+        f"**Total prefill:** {total_ttft:.1f}s  ",
+        f"**Total generation:** {total_gen:.1f}s  ",
+        f"**Total time:** {total_time:.1f}s  ",
+        f"**Avg generation tok/s:** {avg_tps:.1f}  ",
+        f"**Avg effective tok/s:** {avg_effective:.1f}  ",
+    ]
+
+
 def results_to_markdown(meta, results, system_info):
     """
     Generate a markdown summary of benchmark results.
@@ -297,77 +229,7 @@ def results_to_markdown(meta, results, system_info):
     valid = [r for r in results if "error" not in r]
     if not valid:
         return ""
-
-    # Header
-    chip = system_info.get("chip", "Unknown")
-    mem = system_info.get("memory_gb", "?")
-    gpu = system_info.get("gpu_cores", "?")
-    model_info = meta.get("model_info", {})
-    model_name = model_info.get("name", "unknown")
-    quant = model_info.get("quantization", "")
-    param_size = model_info.get("parameter_size", "")
-    backend = meta.get("backend", "unknown")
-    scenario = meta.get("scenario", "unknown")
-    mode = meta.get("mode", "conversation")
-    ts = system_info.get("timestamp", meta.get("timestamp", ""))
-
-    lines = []
-    lines.append(f"# {chip} / {mem}GB / {gpu} GPU cores")
-    lines.append("")
-
-    model_desc = model_name
-    if param_size:
-        model_desc += f" ({param_size}"
-        if quant:
-            model_desc += f", {quant}"
-        model_desc += ")"
-    lines.append(f"**Model:** {model_desc}  ")
-    lines.append(f"**Backend:** {backend}  ")
-    lines.append(f"**Scenario:** {scenario} ({mode})  ")
-
-    # Ollama tuning flags
-    ollama_info = system_info.get("ollama", {})
-    if ollama_info:
-        flags = []
-        if ollama_info.get("flash_attention"):
-            flags.append("flash_attention=1")
-        if ollama_info.get("kv_cache_type"):
-            flags.append(f"kv_cache={ollama_info['kv_cache_type']}")
-        if flags:
-            lines.append(f"**Ollama config:** {', '.join(flags)}  ")
-
-    wired = system_info.get("gpu_wired_limit_mb")
-    if wired and wired > 0:
-        lines.append(f"**GPU wired limit:** {wired} MB  ")
-
-    lines.append("")
-
-    # Turn-by-turn table
-    lines.append("| Turn | Context | Prefill | Gen | Gen tok/s | Effective tok/s | Total | Output |")
-    lines.append("|-----:|--------:|--------:|----:|----------:|----------------:|------:|-------:|")
-    for r in valid:
-        ctx = f"{r.get('ctx_tokens_est', 0):,}"
-        effective = r['output_tokens'] / r['total'] if r['total'] > 0 else 0
-        lines.append(
-            f"| {r['turn']} | {ctx} | {r['ttft']:.2f}s | {r['gen_time']:.2f}s "
-            f"| {r['gen_tps']:.1f} | **{effective:.1f}** | {r['total']:.2f}s | {r['output_tokens']} |"
-        )
-
-    # Summary
-    total_ttft = sum(r["ttft"] for r in valid)
-    total_gen = sum(r["gen_time"] for r in valid)
-    total_time = sum(r["total"] for r in valid)
-    total_output = sum(r["output_tokens"] for r in valid)
-    avg_tps = sum(r["gen_tps"] for r in valid) / len(valid)
-    avg_effective = total_output / total_time if total_time > 0 else 0
-
-    lines.append("")
-    lines.append(f"**Total prefill:** {total_ttft:.1f}s  ")
-    lines.append(f"**Total generation:** {total_gen:.1f}s  ")
-    lines.append(f"**Total time:** {total_time:.1f}s  ")
-    lines.append(f"**Avg generation tok/s:** {avg_tps:.1f}  ")
-    lines.append(f"**Avg effective tok/s:** {avg_effective:.1f}  ")
-
+    lines = _markdown_header(meta, system_info) + _markdown_table(valid) + _markdown_totals(valid)
     return "\n".join(lines) + "\n"
 
 
@@ -431,7 +293,10 @@ def print_turn_header(backend=None):
     The header adapts based on backend — Ollama gets an extra "PrEval" column
     showing how many prompt tokens were evaluated (from llama.cpp internals).
     """
-    h = f"{'Turn':>4}  {'Ctx':>8}  {'New':>6}  {'Prefill':>9}  {'Gen':>7}  {'Tok/s':>6}  {'Eff t/s':>8}  {'Total':>7}  {'Out':>5}"
+    h = (
+        f"{'Turn':>4}  {'Ctx':>8}  {'New':>6}  {'Prefill':>9}  {'Gen':>7}  "
+        f"{'Tok/s':>6}  {'Eff t/s':>8}  {'Total':>7}  {'Out':>5}"
+    )
     if backend == "ollama":
         h += f"  {'PrEval':>7}"
     print(h)

@@ -43,11 +43,108 @@ USAGE:
 """
 
 import argparse
-import json
 import os
-import sys
 
 from lib.output import load_results
+
+
+def _run1_results(run):
+    """The Run 1 results of a result file. Run 2+ exist for cache testing only."""
+    return [r for r in run["results"] if r.get("run", 1) == 1]
+
+
+def _print_row(title, scenario_runs, col_width, turn_num, key):
+    """Print one row of a turn: one cell per result file, '-' when the file lacks the value."""
+    print(f"{title:>20}", end="")
+    for run in scenario_runs:
+        r = next((r for r in _run1_results(run) if r["turn"] == turn_num), None)
+        val = f"{r[key]:.2f}s" if r and key in r else "-"
+        print(f"{val:>{col_width}}", end="")
+    print()
+
+
+def _print_header(scenario_name, labels, col_width):
+    """Print the section banner and the label columns, one column per result file."""
+    print(f"\n{'='*90}")
+    print(f"  {scenario_name.upper()} BENCHMARK COMPARISON")
+    print(f"{'='*90}\n")
+    print(f"{'':>20}", end="")
+    for label in labels:
+        print(f"{label:>{col_width}}", end="")
+    print()
+    print(f"{'':>20}", end="")
+    for _ in labels:
+        print(f"{'─' * (col_width - 1):>{col_width}}", end="")
+    print()
+
+
+def _print_turns(scenario_runs, col_width):
+    """
+    Print three rows per turn: TTFT, Gen time and Total.
+
+    This shows WHERE each setup wins or loses. Early turns (small context)
+    have a small TTFT and Gen dominates. Late turns (large context) have a
+    growing TTFT that may dominate Total.
+    """
+    max_turns = max(
+        max((r["turn"] for r in _run1_results(run)), default=0)
+        for run in scenario_runs
+    )
+    for turn_num in range(1, max_turns + 1):
+        _print_row(f"Turn {turn_num}  Prefill", scenario_runs, col_width, turn_num, "ttft")
+        _print_row("Gen", scenario_runs, col_width, turn_num, "gen_time")
+        _print_row("Total", scenario_runs, col_width, turn_num, "total")
+        print()  # Blank line between turns for readability
+
+
+def _print_totals(scenario_runs, labels, col_width):
+    """
+    Print the aggregate rows: the numbers that matter for "which setup is faster?".
+
+    Total Prefill is the cumulative time spent staring at a blank screen.
+    Total Gen is the cumulative time watching tokens stream.
+    Total Time is the full conversation wall clock (Prefill + Gen for all turns).
+    """
+    print(f"{'─' * 20}", end="")
+    for _ in labels:
+        print(f"{'─' * (col_width - 1):>{col_width}}", end="")
+    print()
+
+    for metric_name, metric_key in [("Total Prefill", "ttft"), ("Total Gen", "gen_time"), ("Total Time", "total")]:
+        print(f"{metric_name:>20}", end="")
+        for run in scenario_runs:
+            valid = [r for r in _run1_results(run) if metric_key in r]
+            val = sum(r[metric_key] for r in valid) if valid else 0
+            print(f"{val:>{col_width - 1}.1f}s", end="")
+        print()
+
+    print(f"{'Avg Gen tok/s':>20}", end="")
+    for run in scenario_runs:
+        valid = [r for r in _run1_results(run) if "gen_tps" in r]
+        val = sum(r["gen_tps"] for r in valid) / len(valid) if valid else 0
+        print(f"{val:>{col_width - 1}.1f} ", end="")
+    print()
+
+
+def _print_winner(scenario_runs, labels):
+    """
+    Declare the setup with the lowest total conversation time.
+
+    Each other setup shows how much slower it was, in seconds and in percent.
+    """
+    print()
+    totals = []
+    for run in scenario_runs:
+        valid = [r for r in _run1_results(run) if "total" in r]
+        totals.append(sum(r["total"] for r in valid) if valid else float("inf"))
+    winner_idx = totals.index(min(totals))
+    print(f"  Winner (fastest total): {labels[winner_idx]} ({totals[winner_idx]:.1f}s)")
+
+    for i, (label, total) in enumerate(zip(labels, totals)):
+        if i != winner_idx and total < float("inf"):
+            diff = total - totals[winner_idx]
+            pct = diff / totals[winner_idx] * 100
+            print(f"  {label}: +{diff:.1f}s slower ({pct:.0f}%)")
 
 
 def compare(files):
@@ -68,121 +165,20 @@ def compare(files):
         print("No result files to compare.")
         return
 
-    # ── Group by scenario ────────────────────────────────────────────
     # Different scenarios (e.g. "agent", "coding") get separate comparison
-    # sections. This way you can pass `results/*.json` and each scenario
-    # is compared within its own group.
+    # sections, so `results/*.json` compares each scenario within its own group.
     scenarios = {}
     for run in runs:
-        scenario = run["meta"].get("scenario", "unknown")
-        scenarios.setdefault(scenario, []).append(run)
+        scenarios.setdefault(run["meta"].get("scenario", "unknown"), []).append(run)
 
     for scenario_name, scenario_runs in scenarios.items():
-        print(f"\n{'='*90}")
-        print(f"  {scenario_name.upper()} BENCHMARK COMPARISON")
-        print(f"{'='*90}\n")
-
-        # ── Build column headers ─────────────────────────────────────
-        # Each result file becomes a column. The label comes from the
-        # benchmark metadata (the --label flag when running bench.py).
+        # Each result file becomes a column, labelled by the --label flag of bench.py
         labels = [r["meta"].get("label", "?") for r in scenario_runs]
-        col_width = max(18, max(len(l) for l in labels) + 2)
-
-        # Print header row with labels
-        print(f"{'':>20}", end="")
-        for label in labels:
-            print(f"{label:>{col_width}}", end="")
-        print()
-        # Print separator line under each label
-        print(f"{'':>20}", end="")
-        for _ in labels:
-            print(f"{'─' * (col_width - 1):>{col_width}}", end="")
-        print()
-
-        # ── Determine how many turns to compare ─────────────────────
-        # Use Run 1 only — Run 2+ exists for cache testing and shouldn't
-        # be mixed into the primary comparison.
-        max_turns = max(
-            max((r["turn"] for r in run["results"] if r.get("run", 1) == 1), default=0)
-            for run in scenario_runs
-        )
-
-        # ── Per-turn comparison ──────────────────────────────────────
-        # For each turn, show three rows: TTFT, Gen time, and Total.
-        # This lets you see WHERE each setup wins or loses.
-        # Early turns (small context) → TTFT is small, Gen dominates.
-        # Late turns (large context) → TTFT grows, may dominate Total.
-        for turn_num in range(1, max_turns + 1):
-            # Prefill row — time waiting for the first token (TTFT)
-            print(f"{'Turn ' + str(turn_num) + '  Prefill':>20}", end="")
-            for run in scenario_runs:
-                r = next((r for r in run["results"] if r["turn"] == turn_num and r.get("run", 1) == 1), None)
-                val = f"{r['ttft']:.2f}s" if r and "ttft" in r else "-"
-                print(f"{val:>{col_width}}", end="")
-            print()
-
-            # Generation time row — time from first token to last token
-            print(f"{'Gen':>20}", end="")
-            for run in scenario_runs:
-                r = next((r for r in run["results"] if r["turn"] == turn_num and r.get("run", 1) == 1), None)
-                val = f"{r['gen_time']:.2f}s" if r and "gen_time" in r else "-"
-                print(f"{val:>{col_width}}", end="")
-            print()
-
-            # Total time row — what the user actually waits (TTFT + Gen)
-            print(f"{'Total':>20}", end="")
-            for run in scenario_runs:
-                r = next((r for r in run["results"] if r["turn"] == turn_num and r.get("run", 1) == 1), None)
-                val = f"{r['total']:.2f}s" if r and "total" in r else "-"
-                print(f"{val:>{col_width}}", end="")
-            print()
-            print()  # Blank line between turns for readability
-
-        # ── Aggregate summary ────────────────────────────────────────
-        # Sum up all turns to show the total conversation time.
-        # This is the number that matters most for "which setup is faster?"
-        print(f"{'─' * 20}", end="")
-        for _ in labels:
-            print(f"{'─' * (col_width - 1):>{col_width}}", end="")
-        print()
-
-        # Total Prefill: cumulative time spent staring at a blank screen
-        # Total Gen: cumulative time watching tokens stream
-        # Total Time: the full conversation wall clock (Prefill + Gen for all turns)
-        for metric_name, metric_key in [("Total Prefill", "ttft"), ("Total Gen", "gen_time"), ("Total Time", "total")]:
-            print(f"{metric_name:>20}", end="")
-            for run in scenario_runs:
-                valid = [r for r in run["results"] if r.get("run", 1) == 1 and metric_key in r]
-                val = sum(r[metric_key] for r in valid) if valid else 0
-                print(f"{val:>{col_width - 1}.1f}s", end="")
-            print()
-
-        # Average generation speed (tok/s) across all turns
-        print(f"{'Avg Gen tok/s':>20}", end="")
-        for run in scenario_runs:
-            valid = [r for r in run["results"] if r.get("run", 1) == 1 and "gen_tps" in r]
-            val = sum(r["gen_tps"] for r in valid) / len(valid) if valid else 0
-            print(f"{val:>{col_width - 1}.1f} ", end="")
-        print()
-
-        # ── Winner declaration ───────────────────────────────────────
-        # The winner is whoever has the lowest total conversation time.
-        # We also show how much slower each other setup was, both in
-        # absolute seconds and as a percentage.
-        print()
-        totals = []
-        for run in scenario_runs:
-            valid = [r for r in run["results"] if r.get("run", 1) == 1 and "total" in r]
-            totals.append(sum(r["total"] for r in valid) if valid else float("inf"))
-        winner_idx = totals.index(min(totals))
-        print(f"  Winner (fastest total): {labels[winner_idx]} ({totals[winner_idx]:.1f}s)")
-
-        # Show the gap for each non-winner
-        for i, (label, total) in enumerate(zip(labels, totals)):
-            if i != winner_idx and total < float("inf"):
-                diff = total - totals[winner_idx]
-                pct = diff / totals[winner_idx] * 100
-                print(f"  {label}: +{diff:.1f}s slower ({pct:.0f}%)")
+        col_width = max(18, max(len(label) for label in labels) + 2)
+        _print_header(scenario_name, labels, col_width)
+        _print_turns(scenario_runs, col_width)
+        _print_totals(scenario_runs, labels, col_width)
+        _print_winner(scenario_runs, labels)
 
 
 if __name__ == "__main__":

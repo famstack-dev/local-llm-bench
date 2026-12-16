@@ -44,7 +44,6 @@ import os
 import time
 import urllib.request
 
-
 # Default ports for each backend. These are the standard defaults:
 # - Ollama runs on 11434 (brew service)
 # - LM Studio runs on 1234 (desktop app)
@@ -57,6 +56,72 @@ DEFAULT_URLS = {
     "minimax": "https://api.minimax.io",
     "openai": "http://localhost:8080",
 }
+
+MINIMAX_MODELS = {
+    "MiniMax-M2.5": {"parameter_size": "unknown", "context_window": 204800},
+    "MiniMax-M2.5-highspeed": {"parameter_size": "unknown", "context_window": 204800},
+}
+
+
+class _Tally:
+    """Counts content tokens of one stream and times the first one."""
+
+    def __init__(self):
+        self.first_token_time = None  # When the first content token arrives
+        self.token_count = 0  # Content deltas received: the fallback count
+        self.usage_tokens = None  # Content tokens as counted by the server
+        self.parts = []
+
+    def add(self, content):
+        """Record one content delta. The first one stops the TTFT clock."""
+        if self.first_token_time is None:
+            self.first_token_time = time.time()
+        self.token_count += 1
+        self.parts.append(content)
+
+    def metrics(self, t_start):
+        """Stop the clock and return the metrics shared by every backend."""
+        t_end = time.time()
+        count = self.token_count if self.usage_tokens is None else self.usage_tokens
+        first = self.first_token_time
+        ttft = first - t_start if first else t_end - t_start
+        gen_time = t_end - first if first else 0
+        return {
+            "ttft": ttft,
+            "gen_time": gen_time,
+            "gen_tps": count / gen_time if gen_time > 0 else 0,
+            "total": t_end - t_start,
+            "output_tokens": count,
+            "response": "".join(self.parts),
+        }
+
+
+def _server_token_count(usage):
+    """Content tokens a usage block reports, reasoning tokens left out; None without a count."""
+    if not usage or usage.get("completion_tokens") is None:
+        return None
+    details = usage.get("completion_tokens_details") or {}
+    return usage["completion_tokens"] - (details.get("reasoning_tokens") or 0)
+
+
+def _read_openai_chunk(chunk):
+    """
+    Parse one SSE data chunk. Returns (content, saw_reasoning, usage_tokens), or None if malformed.
+
+    The final chunk of a stream that asked for usage has an empty "choices" list
+    and a "usage" block; it returns empty content and the server's token count.
+    """
+    try:
+        data = json.loads(chunk)
+        usage_tokens = _server_token_count(data.get("usage"))
+        if not data.get("choices"):
+            return "", False, usage_tokens
+        delta = data["choices"][0]["delta"]
+    except (json.JSONDecodeError, KeyError, IndexError):
+        return None  # Skip malformed chunks
+    # Thinking/reasoning tokens (used by GLM, DeepSeek, etc.)
+    reasoning = bool(delta.get("reasoning_content") or delta.get("reasoning"))
+    return delta.get("content", ""), reasoning, usage_tokens
 
 
 def stream_openai(base_url, model, messages, max_tokens=300, temperature=0.6, timeout=300, extra_headers=None):
@@ -82,7 +147,6 @@ def stream_openai(base_url, model, messages, max_tokens=300, temperature=0.6, ti
     That count is too low when a server packs several tokens into one delta
     (oMLX 0.7.3 sends about 8 per delta).
     """
-    url = f"{base_url}/v1/chat/completions"
     data = {
         "model": model,
         "messages": messages,
@@ -95,86 +159,45 @@ def stream_openai(base_url, model, messages, max_tokens=300, temperature=0.6, ti
     if extra_headers:
         headers.update(extra_headers)
     req = urllib.request.Request(
-        url, data=json.dumps(data).encode(),
-        headers=headers,
+        f"{base_url}/v1/chat/completions", data=json.dumps(data).encode(), headers=headers,
     )
 
-    # Start the clock when we send the request
-    t_start = time.time()
+    t_start = time.time()  # Start the clock when we send the request
     resp = urllib.request.urlopen(req, timeout=timeout)
 
-    first_token_time = None   # When the first content token arrives
-    token_count = 0           # Number of content deltas received
-    usage_tokens = None       # Content tokens as counted by the server
-    full_response = []        # Accumulate the full response text
-    saw_reasoning = False     # Whether we saw reasoning/thinking tokens
-
-    # Read the SSE stream line by line
+    tally = _Tally()
+    saw_reasoning = False
     for line in resp:
         line = line.decode().strip()
-
         # SSE lines start with "data: ". Skip empty lines and other SSE fields.
         if not line.startswith("data: "):
             continue
-        chunk = line[6:]  # Strip the "data: " prefix
-
-        # The stream ends with a special [DONE] marker
+        chunk = line[6:]
         if chunk == "[DONE]":
             break
+        parsed = _read_openai_chunk(chunk)
+        if parsed is None:
+            continue
+        content, reasoning, usage_tokens = parsed
+        saw_reasoning = saw_reasoning or reasoning
+        if usage_tokens is not None:
+            tally.usage_tokens = usage_tokens
+        if content:
+            tally.add(content)
 
-        try:
-            d = json.loads(chunk)
-            usage = d.get("usage")
-            if usage and usage.get("completion_tokens") is not None:
-                details = usage.get("completion_tokens_details") or {}
-                usage_tokens = usage["completion_tokens"] - (details.get("reasoning_tokens") or 0)
-            if not d.get("choices"):
-                continue
-            delta = d["choices"][0]["delta"]
-
-            # Detect thinking/reasoning tokens (used by GLM, DeepSeek, etc.)
-            if delta.get("reasoning_content") or delta.get("reasoning"):
-                saw_reasoning = True
-
-            content = delta.get("content", "")
-            if content:
-                # Record when the first content token arrives — this is our TTFT
-                if first_token_time is None:
-                    first_token_time = time.time()
-                token_count += 1
-                full_response.append(content)
-        except (json.JSONDecodeError, KeyError, IndexError):
-            pass  # Skip malformed chunks
-
-    # Stop the clock
-    t_end = time.time()
-
-    if usage_tokens is not None:
-        token_count = usage_tokens
-
-    # Calculate metrics
-    ttft = first_token_time - t_start if first_token_time else t_end - t_start
-    gen_time = t_end - first_token_time if first_token_time else 0
-    total = t_end - t_start
-    gen_tps = token_count / gen_time if gen_time > 0 else 0
-
-    response = "".join(full_response)
-
+    result = tally.metrics(t_start)
     # Detect <think> blocks in content (Qwen, Llama, etc. via llama.cpp)
-    if not saw_reasoning and "<think>" in response:
-        saw_reasoning = True
-
-    result = {
-        "ttft": ttft,
-        "gen_time": gen_time,
-        "gen_tps": gen_tps,
-        "total": total,
-        "output_tokens": token_count,
-        "response": response,
-    }
-    if saw_reasoning:
+    if saw_reasoning or "<think>" in result["response"]:
         result["saw_reasoning"] = True
     return result
+
+
+def _read_ollama_line(line):
+    """Parse one JSON line of Ollama's stream. Returns the decoded object, or None if malformed."""
+    try:
+        return json.loads(line)
+    except json.JSONDecodeError:
+        return None
 
 
 def stream_ollama(base_url, model, messages, max_tokens=300, temperature=0.6, timeout=300):
@@ -183,7 +206,7 @@ def stream_ollama(base_url, model, messages, max_tokens=300, temperature=0.6, ti
 
     WHY NOT USE THE OPENAI ENDPOINT FOR OLLAMA?
       Ollama also exposes /v1/chat/completions (OpenAI-compatible), but:
-      1. It doesn't support "think": false — Qwen3.5 burns all tokens on
+      1. It doesn't support "think": false. Qwen3.5 burns all tokens on
          invisible <think> blocks, producing empty visible output.
       2. It doesn't return eval stats (prompt_eval_count, eval_duration)
          which we need to analyze caching behavior.
@@ -197,10 +220,9 @@ def stream_ollama(base_url, model, messages, max_tokens=300, temperature=0.6, ti
 
     THINKING MODE:
       Qwen3.5 models default to thinking enabled (internal <think> blocks).
-      We set "think": false to disable it — otherwise the model spends
+      We set "think": false to disable it. Otherwise the model spends
       all its tokens on invisible reasoning and produces no visible output.
     """
-    url = f"{base_url}/api/chat"
     data = {
         "model": model,
         "messages": messages,
@@ -212,78 +234,38 @@ def stream_ollama(base_url, model, messages, max_tokens=300, temperature=0.6, ti
         },
     }
     req = urllib.request.Request(
-        url, data=json.dumps(data).encode(),
+        f"{base_url}/api/chat", data=json.dumps(data).encode(),
         headers={"Content-Type": "application/json"},
     )
 
-    # Start the clock
     t_start = time.time()
     resp = urllib.request.urlopen(req, timeout=timeout)
 
-    first_token_time = None
-    token_count = 0
-    full_response = []
-    final_stats = {}    # Will hold the eval stats from the done=true message
-
-    # Read JSON objects line by line (Ollama's native streaming format)
+    tally = _Tally()
+    final_stats = {}  # Eval stats from the done=true message
     for line in resp:
         line = line.decode().strip()
-        if not line:
+        d = _read_ollama_line(line) if line else None
+        if d is None:
             continue
-        try:
-            d = json.loads(line)
+        # The final message (done=true) carries llama.cpp timing stats. The
+        # durations are in nanoseconds.
+        if d.get("done"):
+            final_stats = d
+            break
+        content = d.get("message", {}).get("content", "")
+        if content:
+            tally.add(content)
 
-            # The final message (done=true) contains timing stats from llama.cpp.
-            # prompt_eval_count: total prompt tokens processed
-            # prompt_eval_duration: time spent on prefill (nanoseconds)
-            # eval_count: output tokens generated
-            # eval_duration: time spent on generation (nanoseconds)
-            if d.get("done"):
-                final_stats = {
-                    "prompt_eval_count": d.get("prompt_eval_count"),
-                    "prompt_eval_duration_ns": d.get("prompt_eval_duration"),
-                    "eval_count": d.get("eval_count"),
-                    "eval_duration_ns": d.get("eval_duration"),
-                }
-                break
-
-            # Content tokens arrive in message.content
-            content = d.get("message", {}).get("content", "")
-            if content:
-                if first_token_time is None:
-                    first_token_time = time.time()
-                token_count += 1
-                full_response.append(content)
-        except (json.JSONDecodeError, KeyError):
-            pass
-
-    t_end = time.time()
-
-    # Calculate the same metrics as the OpenAI adapter
-    ttft = first_token_time - t_start if first_token_time else t_end - t_start
-    gen_time = t_end - first_token_time if first_token_time else 0
-    total = t_end - t_start
-    gen_tps = token_count / gen_time if gen_time > 0 else 0
-
-    response = "".join(full_response)
-
-    result = {
-        "ttft": ttft,
-        "gen_time": gen_time,
-        "gen_tps": gen_tps,
-        "total": total,
-        "output_tokens": token_count,
-        "response": response,
-        # Ollama-specific: internal stats from llama.cpp
-        # NOTE: prompt_eval_count always reports TOTAL prompt tokens, even when
-        # the KV cache is reused. It does NOT indicate cache miss. To detect
-        # caching, compare wall-clock TTFT across turns — if it stays flat
-        # while context grows, the cache is working.
-        "prompt_eval_count": final_stats.get("prompt_eval_count"),
-        "prompt_eval_duration_ms": (final_stats.get("prompt_eval_duration_ns") or 0) / 1_000_000,
-    }
+    result = tally.metrics(t_start)
+    # NOTE: prompt_eval_count always reports TOTAL prompt tokens, even when
+    # the KV cache is reused. It does NOT indicate cache miss. To detect
+    # caching, compare wall-clock TTFT across turns: if it stays flat
+    # while context grows, the cache is working.
+    result["prompt_eval_count"] = final_stats.get("prompt_eval_count")
+    result["prompt_eval_duration_ms"] = (final_stats.get("prompt_eval_duration") or 0) / 1_000_000
     # Detect <think> blocks that slipped through despite "think": false
-    if "<think>" in response:
+    if "<think>" in result["response"]:
         result["saw_reasoning"] = True
     return result
 
@@ -341,26 +323,8 @@ def stream_openai_compat(base_url, model, messages, max_tokens=300, temperature=
     )
 
 
-def detect_model_format(backend, backend_label, model):
-    """
-    Detect whether the model uses GGUF or MLX packaging.
-
-    Detection rules:
-      1. Backend type: ollama/llama-server → gguf, mlx-openai-server → mlx
-      2. Backend label: omlx/rapid-mlx/vmlx → mlx, contains 'gguf' → gguf
-      3. Model name: mlx-community/ prefix → mlx, -gguf/-GGUF suffix → gguf,
-         lmstudio-community/ → gguf, qwen/ or similar HF org → gguf (LM Studio GGUF)
-      4. Model name keywords: contains 'mlx' → mlx
-
-    Returns "gguf", "mlx", or None if undetermined.
-    """
-    # 1. Backend type — definitive
-    if backend in ("ollama", "llama-server"):
-        return "gguf"
-    if backend in ("mlx-openai-server", "omlx", "rapid-mlx", "vmlx"):
-        return "mlx"
-
-    # 2. Backend label — user-specified, high confidence
+def _format_from_label(backend_label):
+    """Format hint from a user-given backend label such as omlx or vmlx. High confidence."""
     label = (backend_label or "").lower()
     if label in ("omlx", "rapid-mlx", "vmlx"):
         return "mlx"
@@ -368,34 +332,65 @@ def detect_model_format(backend, backend_label, model):
         return "gguf"
     if "mlx" in label:
         return "mlx"
+    return None
 
-    # 3. Model name patterns
+
+def _format_from_model_name(backend, model):
+    """Format hint from the model name: Hugging Face org prefixes, then keywords."""
     model_lower = model.lower()
     if model_lower.startswith("mlx-community/"):
         return "mlx"
     if "-gguf" in model_lower or model_lower.startswith("lmstudio-community/"):
         return "gguf"
-    # LM Studio GGUF models use HF org prefixes like qwen/, meta-llama/
+    # LM Studio GGUF models use HF org prefixes like qwen/, meta-llama/ (mlx-community is handled above)
     if backend == "lmstudio" and "/" in model:
-        org = model.split("/")[0].lower()
-        # mlx-community already handled above; other orgs are GGUF in LM Studio
-        if org not in ("mlx-community",):
-            return "gguf"
-
-    # 4. Keyword fallback
+        return "gguf"
     if "mlx" in model_lower:
         return "mlx"
     if "gguf" in model_lower:
         return "gguf"
-
     return None
+
+
+def detect_model_format(backend, backend_label, model):
+    """
+    Detect whether the model uses GGUF or MLX packaging.
+
+    Detection rules:
+      1. Backend type: ollama/llama-server -> gguf, mlx-openai-server -> mlx
+      2. Backend label: omlx/rapid-mlx/vmlx -> mlx, contains 'gguf' -> gguf
+      3. Model name: mlx-community/ prefix -> mlx, -gguf/-GGUF suffix -> gguf,
+         lmstudio-community/ -> gguf, qwen/ or similar HF org -> gguf (LM Studio GGUF)
+      4. Model name keywords: contains 'mlx' -> mlx
+
+    Returns "gguf", "mlx", or None if undetermined.
+    """
+    # 1. Backend type: definitive
+    if backend in ("ollama", "llama-server"):
+        return "gguf"
+    if backend in ("mlx-openai-server", "omlx", "rapid-mlx", "vmlx"):
+        return "mlx"
+    return _format_from_label(backend_label) or _format_from_model_name(backend, model)
+
+
+def _ollama_details(base_url, model):
+    """Ask Ollama's /api/show for the model details. Returns {} when it cannot answer."""
+    try:
+        req = urllib.request.Request(
+            f"{base_url}/api/show", data=json.dumps({"model": model}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        resp = urllib.request.urlopen(req, timeout=5)
+        return json.loads(resp.read()).get("details", {})
+    except Exception:  # noqa: BLE001 - model details are optional metadata, never fatal
+        return {}
 
 
 def get_model_info(backend, base_url, model, backend_label=None, format_override=None):
     """
     Fetch model details from the backend, if available.
 
-    This makes result files self-documenting — you can see the exact model
+    This makes result files self-documenting: you can see the exact model
     architecture, parameter count, quantization, and format without having
     to remember what you ran.
 
@@ -405,34 +400,18 @@ def get_model_info(backend, base_url, model, backend_label=None, format_override
     info = {"name": model}
 
     if backend == "minimax":
-        # MiniMax model info is static — no discovery endpoint needed.
-        models = {
-            "MiniMax-M2.5": {"parameter_size": "unknown", "context_window": 204800},
-            "MiniMax-M2.5-highspeed": {"parameter_size": "unknown", "context_window": 204800},
-        }
-        if model in models:
-            info.update(models[model])
+        # MiniMax model info is static: no discovery endpoint needed.
+        info.update(MINIMAX_MODELS.get(model, {}))
         info["format"] = "cloud"
         return info
 
     if backend == "ollama":
-        try:
-            url = f"{base_url}/api/show"
-            data = json.dumps({"model": model}).encode()
-            req = urllib.request.Request(
-                url, data=data,
-                headers={"Content-Type": "application/json"},
-            )
-            resp = urllib.request.urlopen(req, timeout=5)
-            d = json.loads(resp.read())
-            details = d.get("details", {})
-            if details:
-                info["format"] = details.get("format")
-                info["family"] = details.get("family")
-                info["parameter_size"] = details.get("parameter_size")
-                info["quantization"] = details.get("quantization_level")
-        except Exception:
-            pass
+        details = _ollama_details(base_url, model)
+        if details:
+            info["format"] = details.get("format")
+            info["family"] = details.get("family")
+            info["parameter_size"] = details.get("parameter_size")
+            info["quantization"] = details.get("quantization_level")
         # Ollama is always GGUF, even if API didn't return it
         if "format" not in info:
             info["format"] = "gguf"
@@ -442,7 +421,6 @@ def get_model_info(backend, base_url, model, backend_label=None, format_override
     fmt = format_override or detect_model_format(backend, backend_label, model)
     if fmt:
         info["format"] = fmt
-
     return info
 
 
