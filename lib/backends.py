@@ -63,6 +63,10 @@ MINIMAX_MODELS = {
 }
 
 
+def _is_direct_minimax_m4(base_url, model):
+    return model == "MiniMax-M4" and base_url.rstrip("/") == DEFAULT_URLS["minimax"]
+
+
 class _Tally:
     """Counts content tokens of one stream and times the first one."""
 
@@ -277,11 +281,8 @@ def stream_minimax(base_url, model, messages, max_tokens=300, temperature=0.6, t
     MiniMax exposes an OpenAI-compatible endpoint at https://api.minimax.io/v1.
     The main differences from a local backend:
       - Requires MINIMAX_API_KEY for authentication
-      - Temperature must be in (0.0, 1.0] — zero is rejected
-
-    Supported models:
-      - MiniMax-M2.5: Peak performance, 204K context
-      - MiniMax-M2.5-highspeed: Same quality, faster response
+      - Direct MiniMax-M4 uses a fixed temperature of 1.
+      - Other models retain the existing temperature clamp.
 
     API docs: https://platform.minimax.io/docs/api-reference/text-openai-api
     """
@@ -292,8 +293,9 @@ def stream_minimax(base_url, model, messages, max_tokens=300, temperature=0.6, t
             "  Get your key at https://platform.minimax.io/"
         )
 
-    # MiniMax rejects temperature=0. Clamp to a small positive value.
-    if temperature <= 0:
+    if _is_direct_minimax_m4(base_url, model):
+        temperature = 1.0
+    elif temperature <= 0:
         temperature = 0.01
     elif temperature > 1.0:
         temperature = 1.0
@@ -402,6 +404,8 @@ def get_model_info(backend, base_url, model, backend_label=None, format_override
     if backend == "minimax":
         # MiniMax model info is static: no discovery endpoint needed.
         info.update(MINIMAX_MODELS.get(model, {}))
+        if _is_direct_minimax_m4(base_url, model):
+            info["context_window"] = 1_000_000
         info["format"] = "cloud"
         return info
 
