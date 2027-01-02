@@ -1,0 +1,143 @@
+{
+  "meta": {
+    "scenario": "ops-agent",
+    "mode": "conversation",
+    "label": "m1-ultra-64gb-48gpu outlier",
+    "backend": "outlier",
+    "model_info": {
+      "name": "outlier-nano",
+      "format": "mlx"
+    },
+    "runs": 1,
+    "max_tokens": 500,
+    "cold": false,
+    "warm_up_time": 0.278,
+    "system": {
+      "os": "Darwin",
+      "os_version": "26.3.1",
+      "arch": "arm64",
+      "chip": "Apple M1 Ultra",
+      "memory_gb": 64,
+      "cpu_cores": 20,
+      "cpu_cores_performance": 16,
+      "cpu_cores_efficiency": 4,
+      "gpu_cores": 48,
+      "gpu_wired_limit_mb": 57344
+    },
+    "timestamp": "2026-12-31T02:20:42"
+  },
+  "results": [
+    {
+      "turn": 1,
+      "run": 1,
+      "ctx_tokens_est": 575,
+      "new_tokens_est": 421,
+      "ttft": 1.304,
+      "gen_time": 2.062,
+      "gen_tps": 107.2,
+      "total": 3.365,
+      "output_tokens": 221,
+      "tool": "server_status",
+      "_response": "You're right\u2014something is definitely off.\n\n**The Issue:**\nThe **`immich-ml`** service (Image recognition) has consumed an enormous amount of resources:\n*   **CPU:** It's holding **45.2%** of your Mac Studio's CPU.\n*   **RAM:** It has claimed **8.2 GB** of RAM (which is a massive chunk for a single image recognition container).\n\n**Why this matters:**\nYour Mac Studio only has **64 GB** of total RAM, and you are currently using **47.3 GB**.\n*   Current usage: ~47.3 GB\n*   Immich-ML demand: ~8.2 GB\n*   **Result:** You have less than **9 GB** free for the rest of your system. This is likely causing slowness or swapping, which explains why the server feels \"off\" (laggy).\n\n**Immediate Action:**\nI can restart the `immich-ml` container to release that memory pressure. Should I do that?",
+      "_user": "Something feels off with the server. Can you check what's running?"
+    },
+    {
+      "turn": 2,
+      "run": 1,
+      "ctx_tokens_est": 1007,
+      "new_tokens_est": 235,
+      "ttft": 0.887,
+      "gen_time": 2.255,
+      "gen_tps": 103.8,
+      "total": 3.142,
+      "output_tokens": 234,
+      "tool": "service_logs",
+      "_response": "Here is what is happening:\n\n1.  **Heavy Facial Recognition Load:** The service is currently running a massive batch job (Batch 850 of 1,203 total). It is scanning **1,203 images** for faces.\n2.  **Vector Clustering:** It is generating and clustering embeddings for roughly **12,847 vectors**. This is mathematically expensive and explains the high CPU usage.\n3.  **Memory Pressure:** The logs show a warning: *\"Low memory condition detected, GC triggered\"*. The service is actively struggling to keep up with its RAM requirements, which is why it's holding onto so much memory (8.2 GB) and causing your Mac to feel sluggish.\n\n**Recommendation:**\nSince the queue is stuck at **351 images remaining** with an estimated time of **45 minutes**, the server is just working hard to catch up. However, given the high load, I recommend stopping this batch job immediately to prevent your Mac from running out of RAM entirely.\n\nShall I stop the `immich-ml` service right now?",
+      "_user": "Immich ML is eating a lot of CPU. What's it doing?"
+    },
+    {
+      "turn": 3,
+      "run": 1,
+      "ctx_tokens_est": 1338,
+      "new_tokens_est": 89,
+      "ttft": 0.668,
+      "gen_time": 2.969,
+      "gen_tps": 106.1,
+      "total": 3.638,
+      "output_tokens": 315,
+      "tool": "docker_exec",
+      "_response": "It's going to be tight, but **it should be okay** for a few reasons:\n\n1.  **You have plenty of RAM:**\n    *   Your Mac has **64 GB**.\n    *   You are using roughly **47.3 GB**.\n    *   This leaves about **16.7 GB free** (which is your `immich-ml` container's limit).\n    *   The service is currently holding **8.2 GB**, leaving **~8.5 GB** for other apps.\n\n2.  **The Queue is Moving:**\n    *   It's processing about **1,200 images** (a significant load, but not impossible).\n    *   The system is already managing memory (\"GC triggered\"), reclaiming space as it finishes batches.\n\n3.  **Risk:**\n    *   If you have other heavy apps open (like video editing or Photoshop), you might hit the 16 GB ceiling soon.\n    *   However, since this is a Mac Studio, it should handle the load without crashing.\n\n**Plan:**\n*   **Let it finish:** The job has ~350 images left. It will likely take another 45-50 minutes.\n*   **Monitor:** Keep an eye on the memory usage. If it spikes above 60 GB (which would mean swapping and severe lag), we can stop it temporarily.\n\nWould you like me to check the disk space now, just in case?",
+      "_user": "Ah right, we uploaded vacation photos yesterday. Is it going to be OK memory-wise?"
+    },
+    {
+      "turn": 4,
+      "run": 1,
+      "ctx_tokens_est": 1831,
+      "new_tokens_est": 214,
+      "ttft": 3.606,
+      "gen_time": 1.329,
+      "gen_tps": 109.1,
+      "total": 4.935,
+      "output_tokens": 145,
+      "tool": "backup_status",
+      "_response": "The good news is: **Yes, last night's backup ran successfully.**\n\nHere are the details for the most recent job (March 7th at 2:00 AM):\n*   **Status:** Completed (with minor non-fatal warnings).\n*   **Files Synced:** **1,847 files**. This likely includes your vacation photos from yesterday.\n*   **Data Transferred:** **12.4 GB** of data was backed up.\n\nThe warnings (\"Vault eject failed\") are minor and did not prevent the backup from completing. Your vacation photos are safe.\n\nWould you like me to check the disk usage to see if there's room for more future backups?",
+      "_user": "Good. Check if last night's backup ran. I want to make sure the vacation photos are safe."
+    },
+    {
+      "turn": 5,
+      "run": 1,
+      "ctx_tokens_est": 2213,
+      "new_tokens_est": 239,
+      "ttft": 1.177,
+      "gen_time": 3.071,
+      "gen_tps": 100.0,
+      "total": 4.248,
+      "output_tokens": 307,
+      "tool": "disk_usage",
+      "_response": "Here is the disk space breakdown for your drives:\n\n1.  **Main Drive (`/`):**\n    *   **3.6 TB Total** | **1.2 TB Used** (33% full).\n    *   **Status:** Plenty of room here.\n\n2.  **Backup Vault (`/Volumes/backup-vault`):**\n    *   **5.5 TB Total** | **3.8 TB Used** (69% full).\n    *   **Status:** This is the drive where your last night's backup went. It has about **1.7 TB free**, which is plenty for future backups.\n\n3.  **Time Machine (`/Volumes/time-machine`):**\n    *   **5.5 TB Total** | **4.1 TB Used** (75% full).\n    *   **Status:** **Getting low.** You have only **1.4 TB free**. This is your safety net, so it's good to monitor this closely.\n\n4.  **Server Data Directory (`~/server/data`):**\n    *   **892 GB Used** total for all services (Photos, Documents, etc.).\n\n**Summary:** You are safe, but that 75% usage on your Time Machine drive is a good reason to keep an eye on it. The backup vault has plenty of room.\n\nWould you like me to check the memory usage again after the `immich-ml` job finishes?",
+      "_user": "The vault didn't eject again. How's disk space looking on all drives?"
+    },
+    {
+      "turn": 6,
+      "run": 1,
+      "ctx_tokens_est": 2716,
+      "new_tokens_est": 249,
+      "ttft": 1.548,
+      "gen_time": 1.169,
+      "gen_tps": 107.8,
+      "total": 2.716,
+      "output_tokens": 126,
+      "tool": "service_logs",
+      "_response": "Yes, **Paperless has processed all three documents** you scanned this morning:\n\n1.  **School Report (Emma):** OCR completed with 97% confidence. It's tagged as \"School Report\" and \"Education\".\n2.  **Swimming Certificate (Max):** OCR completed with 94% confidence. It's tagged as \"Certificate\" and \"Sports\".\n3.  **Electricity Bill:** OCR completed with 99% confidence. It's tagged as \"Invoice\" and \"Utilities\".\n\nAll documents are now indexed and searchable in Paperless, so you can find them later.",
+      "_user": "Time Machine is at 75%. Also did Paperless process the school documents I scanned this morning?"
+    },
+    {
+      "turn": 7,
+      "run": 1,
+      "ctx_tokens_est": 2939,
+      "new_tokens_est": 98,
+      "ttft": 0.931,
+      "gen_time": 1.994,
+      "gen_tps": 100.8,
+      "total": 2.926,
+      "output_tokens": 201,
+      "tool": "docker_exec",
+      "_response": "The Matrix database is currently **2.1 GB** in size.\n\nHere is the breakdown of the largest tables:\n*   `state_groups_state`: 845 MB (Tracks room hierarchies).\n*   `event_json`: 412 MB (Stores individual message payloads).\n*   `events`: 298 MB (Index for message searching).\n\n**Why it's been \"chatty\":**\nThe high CPU usage earlier (from `immich-ml`) was unrelated to the database. The database size itself isn't inherently \"loud,\" but if you have many rooms or a lot of message history, the `event_json` and `events` tables can grow quickly.\n\nSince it's only 2.1 GB, it's not filling up. If you feel the server is still lagging due to the `immich-ml` load, we should probably let that batch job finish or stop it if it gets too heavy.",
+      "_user": "Nice, it even picked up the electricity bill. How big is the Matrix database? It's been chatty lately."
+    },
+    {
+      "turn": 8,
+      "run": 1,
+      "ctx_tokens_est": 3310,
+      "new_tokens_est": 188,
+      "ttft": 1.286,
+      "gen_time": 3.201,
+      "gen_tps": 96.8,
+      "total": 4.487,
+      "output_tokens": 310,
+      "tool": "docker_exec",
+      "_response": "Here is the breakdown of which rooms are generating the most database traffic (events):\n\n1.  **#family:** **8,934 events** (The largest room).\n2.  **#server:** **12,847 events** (Wait, this looks wrong in the list... let me re-check the logic).\n\nActually, looking at the raw data provided:\n*   **#server:** 12,847 events.\n*   **#family:** 8,934 events.\n*   **#test-room:** 4,521 events.\n*   **#butler:** 3,421 events.\n\n**Correction:** The **#server** room is actually the largest, with nearly **13k messages**. This makes sense because it's likely used for system logs or admin chatter.\n\nThe **#family** room is second with almost **9k messages**.\n\n**Impact on Database Size:**\n*   Total Events: ~34,286.\n*   The `event_json` table (412 MB) stores the content of these messages.\n*   Even with 34k events, the database is only at **2.1 GB**, which means the average size per event is very small (likely just a few bytes for emojis and short text).\n\n**Conclusion:** The server is healthy. The \"chatty\" feeling might just be the visual noise of #server or #family, not actual disk pressure.",
+      "_user": "2.1GB for Matrix seems like a lot. Can we see which rooms take the most space?"
+    }
+  ]
+}

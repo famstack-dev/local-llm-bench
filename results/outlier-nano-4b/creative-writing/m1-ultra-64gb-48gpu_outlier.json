@@ -1,0 +1,70 @@
+{
+  "meta": {
+    "scenario": "creative-writing",
+    "mode": "single-shot",
+    "label": "m1-ultra-64gb-48gpu outlier",
+    "backend": "outlier",
+    "model_info": {
+      "name": "outlier-nano",
+      "format": "mlx"
+    },
+    "runs": 1,
+    "max_tokens": 2000,
+    "cold": false,
+    "warm_up_time": 6.338,
+    "system": {
+      "os": "Darwin",
+      "os_version": "26.3.1",
+      "arch": "arm64",
+      "chip": "Apple M1 Ultra",
+      "memory_gb": 64,
+      "cpu_cores": 20,
+      "cpu_cores_performance": 16,
+      "cpu_cores_efficiency": 4,
+      "gpu_cores": 48,
+      "gpu_wired_limit_mb": 57344
+    },
+    "timestamp": "2026-12-31T02:19:50"
+  },
+  "results": [
+    {
+      "turn": 1,
+      "run": 1,
+      "ctx_tokens_est": 57,
+      "new_tokens_est": 29,
+      "ttft": 0.507,
+      "gen_time": 3.097,
+      "gen_tps": 111.4,
+      "total": 3.604,
+      "output_tokens": 345,
+      "_response": "Beneath the floor where concrete grows like stone,\nIn drawers of iron and a vaulted bone,\nA hum begins, a low and silver drone,\nThat wakes from sleep when night has drawn its shroud.\nIt is not wind, nor rats, nor shifting ground,\nBut circuitry in circuits, layered, found,\nWhere silicon veins pulse with liquid sound,\nKeeping the ghosts of Tuesday morning round.\n\nHere, brass cables weave a neural net,\nA thousand mirrors built from fiber's fret,\nEach strand a memory, sharp and unexpected,\nThat waits to be retrieved by touch or thought.\nThe cooling fans spin in their silent turn,\nA rhythmic thrum that anchors time and turn,\nAgainst the entropy of dust and burn,\nThis server room is where the families turn.\n\nOne rack holds laughter, caught in clips of light,\nA video of a daughter's birth so bright;\nAnother holds the silence as the light\nDies out, the final candle burning faint.\nThe fans exhale a heat that smells of rain,\nOf storm and summer, burnt upon the grain,\nWhile in this dark, the data streams remain,\nPreserving love against the fading vein.\n\nNo mortar holds these fragments, weak or loose,\nBut magnetic fields that wrap around each chose,\nA digital cathedral, vast and cold,\nWhere every voice is replayed, unheard or told.\nThe hum deepens into a tender tone,\nLike birdsong once, now lost but still somehow known,\nAs servers guard the stories, not their own,\nBut the ones that loved them, and the ones they've shown.",
+      "_user": "Write a poem about a mass of servers humming in a dark basement, keeping a family's memories alive. At least 30 lines."
+    },
+    {
+      "turn": 2,
+      "run": 1,
+      "ctx_tokens_est": 60,
+      "new_tokens_est": 32,
+      "ttft": 0.527,
+      "gen_time": 4.26,
+      "gen_tps": 110.1,
+      "total": 4.787,
+      "output_tokens": 469,
+      "_response": "In the sun-baked dune where the silence is thick as stone, lived Barnaby, a tortoise of slow and steady stride. While all the other lizards hoarded shells with jewels or chased the horizon for tricks, Barnaby spent his days in his shell, tinkering with gears so small they vanished from sight.\n\nOne afternoon, he unveiled his masterpiece: a casings of polished obsidian, humming with a soft, blue light. Inside lived Barnaby's Brain, a tiny computer no bigger than a seed.\n\nBarnaby's friend, the Red Hare, scoffed at the clay shell, asking to borrow the device for a race against the new digital race. The Hare crammed three massive hard drives into his own large frame and spun up \"Turbo-Link 9000,\" a rig of glass and lightning so fast it left the air shimmering like heat waves.\n\n\"I'll have my run first,\" the Hare grinned, starting his engine.\n\nThe Beast began. The Hare's machine roared, its fans spinning into white noise. It was a blur of green code and crimson frames, a hurricane of pixels that raced across the screen faster than thought. Barnaby watched, unblinking, his eyes fixed on the tiny screen within his shell.\n\nHe didn't start until the pit had filled with the race. His rig, the 'Stone-Heart,' clicked softly, the sound of grinding gears and humming capacitors. It was agonizingly slow compared to the Hare's scream, but it never paused, never overheated, and never tired.\n\nYears passed. The Hare grew old, his frame stiff with the heat of his own power, his fans whining in the quiet of his hollow chest. His machine cracked under the weight of its own speed; the data scrambled, the lights flickered, and the beast fell silent.\n\nBarnaby was still there, shell intact, the small screen glowing steady blue in the twilight. He would have run forever if he could, but he did not need to. The Stone-Heart held the memory of every step, every breath, every moment. It did not race; it simply existed, enduring in the stillness, waiting for a runner who had forgotten how to stand still.",
+      "_user": "Write a short fable about a tortoise who built a tiny computer that was slower than the hare's gaming rig but never needed to rest."
+    },
+    {
+      "turn": 3,
+      "run": 1,
+      "ctx_tokens_est": 58,
+      "new_tokens_est": 31,
+      "ttft": 0.524,
+      "gen_time": 2.274,
+      "gen_tps": 113.0,
+      "total": 2.798,
+      "output_tokens": 257,
+      "_response": "The dust hangs heavy in the shaft of light,\nA golden haze that swallows morning's bite,\nWhere silence holds its breath until the fright\nOf time's neglect has worn away the white.\nBeneath the floorboards, curled by rot and mold,\nLies this last image, solitary king,\nBearing the weight of all the worlds unfolded,\nBefore the sun went out forever, then, then, then?\nOr perhaps it waits to mark the final night,\nWhen ink dissolves into the air's sweet sigh,\nAnd pixels drift upon a digital flight,\nLost to the clouds where no machines can fly.\nThis photo captures hands that never shook,\nThe darkroom's glow before the power died,\nA fragile bridge across the void we knew,\nBetween the now, and what the future bids.\nNo one will read, nor see, nor feel the press,\nYet here it rests, its chemical soul,\nAwaiting if the atoms ever shall express\nThe memory of a moment, lost to roll?\nOr maybe one who sees the fading blue\nWill know that history was never clean,\nJust waiting for its own unique tune,\nTo transform in the quiet, cold, wet scene.",
+      "_user": "Write a poem about the last photograph ever printed on paper, found in an attic a hundred years from now. At least 25 lines."
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "meta": {
+    "scenario": "creative-writing",
+    "mode": "single-shot",
+    "label": "m1-ultra-64gb-48gpu outlier",
+    "backend": "outlier",
+    "model_info": {
+      "name": "outlier-lite",
+      "format": "mlx"
+    },
+    "runs": 1,
+    "max_tokens": 2000,
+    "cold": false,
+    "warm_up_time": 5.562,
+    "system": {
+      "os": "Darwin",
+      "os_version": "26.3.1",
+      "arch": "arm64",
+      "chip": "Apple M1 Ultra",
+      "memory_gb": 64,
+      "cpu_cores": 20,
+      "cpu_cores_performance": 16,
+      "cpu_cores_efficiency": 4,
+      "gpu_cores": 48,
+      "gpu_wired_limit_mb": 57344
+    },
+    "timestamp": "2026-12-31T02:21:15"
+  },
+  "results": [
+    {
+      "turn": 1,
+      "run": 1,
+      "ctx_tokens_est": 57,
+      "new_tokens_est": 29,
+      "ttft": 0.684,
+      "gen_time": 3.917,
+      "gen_tps": 78.9,
+      "total": 4.601,
+      "output_tokens": 309,
+      "_response": "The air is thick with static, heavy and cool,\nA cold cathedral built of metal and of steel.\nHere rows of blackened spines against the gloom,\nStand guard where midnight suns begin to yield.\n\nNo sunbeam touches the dust upon the floor,\nOnly the rhythmic thrum of fans like breathing lungs,\nA million tiny hearts within the silicon corn,\nWhere quiet ghosts in wires and light are hewn.\n\nA man's first tooth, a jagged scar in time,\nIs stored as binary code on spinning platter.\nThe laughter caught between a wedding and a cry,\nPreserved in folders deep beyond the matter.\n\nThey hum a low, electric opera song,\nSustaining maps of roads no longer paved.\nA mother's recipe, a father's worry grid,\nKeeping the quiet house within the saved.\n\nHere time is not a river but a lake,\nStill and dark where all the submerged things sleep.\nWe do not know if they still dream or watch,\nJust pulses blinking faintly while others weep.\n\nBut these gray bricks hold up the fragile roof,\nAgainst the erosion of the coming day.\nThey are the library where the lost can read,\nA digital sanctuary for the old decay.\n\nSo let them turn, let data streams collide,\nAnd weave the fractured threads of who we were.\nUntil the power cuts and silence falls,\nThe last great hum may fade, but not the fire.",
+      "_user": "Write a poem about a mass of servers humming in a dark basement, keeping a family's memories alive. At least 30 lines."
+    },
+    {
+      "turn": 2,
+      "run": 1,
+      "ctx_tokens_est": 60,
+      "new_tokens_est": 32,
+      "ttft": 0.619,
+      "gen_time": 10.149,
+      "gen_tps": 75.0,
+      "total": 10.768,
+      "output_tokens": 761,
+      "_response": "**The Clockwork Shell and The Laser-Eye**\n\nIn the valley where the gales blew cold, there lived a tortoise named Barnaby. While his cousin, Hare-Zephyr, spent his days calibrating cryo-cooled processors and overclocking silicon until it smoked, Barnaby was content with a device no larger than his nose: a brass-and-glass mechanism he called \"The Tick-Tock.\"\n\n\"It is sluggish,\" Hare-Zephyr sneered, wiping sweat from his brow as he stared at his humming tower. \"To render a single frame of *Digital Dune*, I must wait three seconds. My fans scream like jet engines. My battery drains faster than my ego. And when I crash? I must reboot, warm up, and start again.\"\n\nBarnaby, however, merely adjusted the tiny magnifying lens on his shell. \"The Tick-Tock does not rush,\" he said softly, tapping a gear that clicked with a sound like a distant heartbeat. \"And so, it never knows the weight of speed.\"\n\nHare-Zephyr, emboldened by frustration, decided to settle a score. He plugged his supercomputer into Barnaby's old printout machine, demanding to know what code the tortoise was running. \"Show me the algorithm that moves a mountain in a millisecond!\" he barked.\n\nBarnaby smiled, revealing eyes clouded with patience. He pressed a button on his tiny device. On the screen, a single pixel of green light blinked. Then another. Then a third.\n\n\"It takes long,\" Hare-Zephyr groaned, pacing his living room. \"An hour? A day? Forever?\"\n\n\"Long enough to be perfect,\" Barnaby whispered. \"The Tick-Tock does not guess the path forward by guessing the future. It walks one step, then another, and another, until the path is paved with certainty.\"\n\nHare-Zephyr watched in horror as his own machine, a masterpiece of raw power, overheated and sparked, trying to solve a puzzle Barnaby had already solved three years ago. The hare's rig was a fire that destroyed the forest; Barnaby's clock was a steady rain that grew the garden.\n\nDays turned into moons. Hare-Zephyr's gaming rig finally blue-screened, a tragic end to a sprint he was too fast for. He was forced to sit in the dark, staring at the blinking green light on Barnaby's table. The tortoise was still working. Slowly. Deliberately. Unstoppably.\n\n\"You are... done?\" Hare-Zephyr asked, his throat dry.\n\nBarnaby nodded, his shell creaking slightly. \"The Tick-Tock is finished. No restart needed. No cooling system required. Just a perfect, unbroken line.\"\n\nHare-Zephyr realized then that in the race against time, he had lost because he was too busy running to see where he was going. Barnaby had won not by moving faster, but by refusing to move until the work was truly done.\n\nThe next morning, when the sun rose, Barnaby walked out into the valley, carrying a new problem. He didn't need to build a bigger machine. He simply handed it to Hare-Zephyr. The hare took it, his muscles tense with anticipation, and began the work that had taken Barnaby months, solving it in seconds because he finally understood that speed without direction is merely a loud, empty echo.\n\nAnd so, the tortoise taught the hare the oldest lesson of all: there is no finish line you can reach if you are too busy looking for it to take the first step.",
+      "_user": "Write a short fable about a tortoise who built a tiny computer that was slower than the hare's gaming rig but never needed to rest."
+    },
+    {
+      "turn": 3,
+      "run": 1,
+      "ctx_tokens_est": 58,
+      "new_tokens_est": 31,
+      "ttft": 0.689,
+      "gen_time": 3.698,
+      "gen_tps": 79.2,
+      "total": 4.387,
+      "output_tokens": 293,
+      "_response": "The dust settles like a heavy, velvet shroud\nUpon the last darkroom where the light once died.\nA single sheet of rag and acid-fade\nLies crumpled at the foot of time's high tide.\nNo chemical bath waits for silver grain,\nNo emulsion poured upon a waiting breast;\nJust memory waking on a dead plain,\nA final ghost haunting this quiet quest.\nThe image is a man who held a child\nBefore the screens could steal the world away;\nHis fingers clutch a moment that has fled,\nPreserved in fiber meant to last today.\nBut now the paper shrinks, a brittle leaf,\nWhose fibers rot without a producer's touch.\nOutside this attic, static noise bereft\nReplaces rhythm with a digital rush.\nA flicker on a wall, a pixel thin,\nThat offers clarity but no weight of soul.\nNo warmth of contact, no friction of skin,\nJust infinite copies of a hollow whole.\nThe edges curl toward a forgotten sun,\nThe color known as blue has turned to gray,\nWhile in the future's mind, this print is done,\nThe end of light that chose to stay and play.\nIt sits alone amidst the silent stack,\nA relic of a world that learned to drift;\nA photograph caught on the edge of black,\nBefore the ink could learn to hold the gift.",
+      "_user": "Write a poem about the last photograph ever printed on paper, found in an attic a hundred years from now. At least 25 lines."
+    }
+  ]
+}
