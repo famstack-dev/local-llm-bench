@@ -158,6 +158,28 @@ class StreamParsingTests(unittest.TestCase):
         with mock.patch.object(backends.urllib.request, "urlopen", return_value=FakeResponse(lines)):
             return func("http://x", "m", [{"role": "user", "content": "hi"}])
 
+    @mock.patch.dict(os.environ, {"MINIMAX_API_KEY": "offline-test"})
+    def test_minimax_temperature_and_context(self):
+        official = backends.DEFAULT_URLS["minimax"]
+        for base, model, requested, sent, context in (
+            (official, "MiniMax-M4", 0, 1.0, 1_000_000),
+            (official, "MiniMax-M4", 0.6, 1.0, 1_000_000),
+            (official, "MiniMax-M2.5", 0, 0.01, 204800),
+            ("http://custom", "MiniMax-M4", 0.6, 0.6, None),
+        ):
+            with self.subTest(base=base, model=model, requested=requested):
+                stream = FakeResponse([sse("ok")])
+                with mock.patch.object(backends.urllib.request, "urlopen", return_value=stream) as send:
+                    result = backends.get_backend("minimax")(
+                        base, model, [{"role": "user", "content": "hi"}], max_tokens=5, temperature=requested,
+                    )
+                request = send.call_args[0][0]
+                payload = json.loads(request.data)
+                self.assertEqual(request.full_url, base + "/v1/chat/completions")
+                self.assertEqual((payload["model"], payload["temperature"], payload["max_tokens"]), (model, sent, 5))
+                self.assertEqual(result["response"], "ok")
+                self.assertEqual(backends.get_model_info("minimax", base, model).get("context_window"), context)
+
     def test_openai_sse_counts_content_deltas(self):
         lines = [": keepalive\n", "\n", sse("Hello"), sse(" world"), sse(""), "data: not-json\n",
                  "data: [DONE]\n", sse("ignored")]
