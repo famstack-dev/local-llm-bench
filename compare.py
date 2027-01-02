@@ -20,6 +20,10 @@ HOW IT WORKS:
   Run 2+ for cache testing, but apples-to-apples comparison needs the
   same run number from each setup).
 
+  Failed turns and unusable values show as "-" and count in no total. A
+  setup that completed fewer turns than the others cannot win: its total
+  covers less work.
+
 OUTPUT FORMAT:
   The table is designed for terminal viewing. Example:
 
@@ -43,6 +47,7 @@ USAGE:
 """
 
 import argparse
+import math
 import os
 
 from lib.output import load_results
@@ -53,12 +58,37 @@ def _run1_results(run):
     return [r for r in run["results"] if r.get("run", 1) == 1]
 
 
+def _number(result, key):
+    """The value of `key` as a float, or None when the turn failed or the value is not a finite number."""
+    value = result.get(key)
+    if "error" in result or isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        value = float(value)
+    except OverflowError:  # JSON integers have no size limit, floats do
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _run1_numbers(run, key):
+    """The usable values of `key` over the Run 1 turns of a result file."""
+    numbers = (_number(r, key) for r in _run1_results(run))
+    return [n for n in numbers if n is not None]
+
+
+def _turn_number(result):
+    """The turn number of an entry, or 0 (no row) when it is missing or not an integer."""
+    turn = result.get("turn")
+    return turn if isinstance(turn, int) and not isinstance(turn, bool) else 0
+
+
 def _print_row(title, scenario_runs, col_width, turn_num, key):
-    """Print one row of a turn: one cell per result file, '-' when the file lacks the value."""
+    """Print one row of a turn: one cell per result file, '-' when the file has no usable value."""
     print(f"{title:>20}", end="")
     for run in scenario_runs:
-        r = next((r for r in _run1_results(run) if r["turn"] == turn_num), None)
-        val = f"{r[key]:.2f}s" if r and key in r else "-"
+        r = next((r for r in _run1_results(run) if _turn_number(r) == turn_num), {})
+        number = _number(r, key)
+        val = "-" if number is None else f"{number:.2f}s"
         print(f"{val:>{col_width}}", end="")
     print()
 
@@ -87,7 +117,7 @@ def _print_turns(scenario_runs, col_width):
     growing TTFT that may dominate Total.
     """
     max_turns = max(
-        max((r["turn"] for r in _run1_results(run)), default=0)
+        max((_turn_number(r) for r in _run1_results(run)), default=0)
         for run in scenario_runs
     )
     for turn_num in range(1, max_turns + 1):
@@ -104,6 +134,7 @@ def _print_totals(scenario_runs, labels, col_width):
     Total Prefill is the cumulative time spent staring at a blank screen.
     Total Gen is the cumulative time watching tokens stream.
     Total Time is the full conversation wall clock (Prefill + Gen for all turns).
+    A file without any usable value shows '-', because 0.0s would look fastest.
     """
     print(f"{'─' * 20}", end="")
     for _ in labels:
@@ -113,16 +144,16 @@ def _print_totals(scenario_runs, labels, col_width):
     for metric_name, metric_key in [("Total Prefill", "ttft"), ("Total Gen", "gen_time"), ("Total Time", "total")]:
         print(f"{metric_name:>20}", end="")
         for run in scenario_runs:
-            valid = [r for r in _run1_results(run) if metric_key in r]
-            val = sum(r[metric_key] for r in valid) if valid else 0
-            print(f"{val:>{col_width - 1}.1f}s", end="")
+            numbers = _run1_numbers(run, metric_key)
+            val = f"{sum(numbers):.1f}s" if numbers else "-"
+            print(f"{val:>{col_width}}", end="")
         print()
 
     print(f"{'Avg Gen tok/s':>20}", end="")
     for run in scenario_runs:
-        valid = [r for r in _run1_results(run) if "gen_tps" in r]
-        val = sum(r["gen_tps"] for r in valid) / len(valid) if valid else 0
-        print(f"{val:>{col_width - 1}.1f} ", end="")
+        numbers = _run1_numbers(run, "gen_tps")
+        val = f"{sum(numbers) / len(numbers):.1f} " if numbers else "-"
+        print(f"{val:>{col_width}}", end="")
     print()
 
 
@@ -130,21 +161,31 @@ def _print_winner(scenario_runs, labels):
     """
     Declare the setup with the lowest total conversation time.
 
-    Each other setup shows how much slower it was, in seconds and in percent.
+    Only setups that completed the most turns compete. The others are listed as
+    incomplete. Each other setup shows how much slower it was, in seconds and in
+    percent (no percent when the winner took 0 seconds).
     """
     print()
-    totals = []
-    for run in scenario_runs:
-        valid = [r for r in _run1_results(run) if "total" in r]
-        totals.append(sum(r["total"] for r in valid) if valid else float("inf"))
-    winner_idx = totals.index(min(totals))
-    print(f"  Winner (fastest total): {labels[winner_idx]} ({totals[winner_idx]:.1f}s)")
+    turn_times = [_run1_numbers(run, "total") for run in scenario_runs]
+    expected = max(len(times) for times in turn_times)
+    if expected == 0:
+        print("  No winner: no run completed a turn.")
+        return
 
-    for i, (label, total) in enumerate(zip(labels, totals)):
-        if i != winner_idx and total < float("inf"):
-            diff = total - totals[winner_idx]
-            pct = diff / totals[winner_idx] * 100
-            print(f"  {label}: +{diff:.1f}s slower ({pct:.0f}%)")
+    totals = [sum(times) if len(times) == expected else float("inf") for times in turn_times]
+    best = min(totals)
+    winner_idx = totals.index(best)
+    print(f"  Winner (fastest total): {labels[winner_idx]} ({best:.1f}s)")
+
+    for i, (label, times) in enumerate(zip(labels, turn_times)):
+        if i == winner_idx:
+            continue
+        if len(times) < expected:
+            print(f"  {label}: incomplete ({len(times)}/{expected} turns)")
+            continue
+        diff = totals[i] - best
+        pct = f" ({diff / best * 100:.0f}%)" if best > 0 else ""
+        print(f"  {label}: +{diff:.1f}s slower{pct}")
 
 
 def compare(files):
