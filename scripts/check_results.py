@@ -17,7 +17,14 @@ DEFAULT_DIR = pathlib.Path(__file__).resolve().parent.parent / "results"
 
 def is_finite_number(value):
     """Return True when value is an int or float (not bool) and finite."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return isinstance(value, int) or math.isfinite(value)
+
+
+def reject_constant(token):
+    """Reject non-standard JSON constants (NaN, Infinity, -Infinity)."""
+    raise ValueError(f"non-standard JSON constant {token!r}")
 
 
 def non_empty_str(value):
@@ -69,8 +76,8 @@ def check_result_file(path, results_root):
     if len(rel.parts) != 3:
         return [f"{rel}: expected layout results/<model>/<scenario>/<file>.json"]
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        data = json.loads(path.read_text(encoding="utf-8"), parse_constant=reject_constant)
+    except (OSError, ValueError) as exc:
         return [f"{rel}: invalid JSON ({exc})"]
     if not isinstance(data, dict):
         return [f"{rel}: top-level JSON must be an object"]

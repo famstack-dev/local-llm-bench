@@ -47,9 +47,15 @@ class CheckResultsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             write_json(tmp, "top.json", valid_payload())
             write_json(tmp, "m1/ops-agent/broken.json", "{not valid json")
+            write_json(tmp, "m1/ops-agent/nan.json", '{"meta": {}, "results": [{"ttft": NaN}]}')
+            huge = valid_payload()
+            huge["results"][0]["output_tokens"] = 10**400
+            write_json(tmp, "m1/ops-agent/huge.json", huge)
             problems = check_results.check_dir(tmp)
             self.assertTrue(any("expected layout" in p for p in problems), problems)
-            self.assertTrue(any("invalid JSON" in p for p in problems), problems)
+            self.assertTrue(any("broken.json: invalid JSON" in p for p in problems), problems)
+            self.assertTrue(any("nan.json: invalid JSON" in p for p in problems), problems)
+            self.assertFalse(any("huge.json" in p for p in problems), problems)
 
     def test_rejects_scenario_mismatch_and_missing_meta(self):
         with tempfile.TemporaryDirectory() as tmp:
