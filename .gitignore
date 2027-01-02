@@ -1,6 +1,8 @@
 __pycache__/
 *.pyc
 .DS_Store
+.atelier/
+.ruff_cache/
 
 # Model responses vary between runs — keep locally for quality comparison
 *_responses.md

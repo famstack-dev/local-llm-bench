@@ -333,6 +333,16 @@ The benchmark auto-detects Ollama flags and includes them in result filenames.
 
 **All backends:** See the **[Setup Guide](docs/setup-guide.md)** for context window configuration, Qwen3.5 thinking mode, and step-by-step verification.
 
+## Development
+
+Run the same checks CI runs on every pull request:
+
+```bash
+./scripts/lint && ./scripts/test
+```
+
+This repository is maintained with an agentic software factory (AI-assisted implementation and independent cross-model code review), gated by automated lint, code-size fitness, and unit-test CI checks with human review and sign-off on pull requests.
+
 ## License
 
 MIT
