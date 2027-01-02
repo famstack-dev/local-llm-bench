@@ -41,4 +41,7 @@ fi
 echo "fitness"
 python3 scripts/fitness.py || status=1
 
+echo "results"
+python3 scripts/check_results.py || status=1
+
 exit $status
